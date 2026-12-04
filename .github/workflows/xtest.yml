@@ -42,7 +42,7 @@ on:
         type: string
         # TODO: restore latest once arkavo-org/opentdf-tests#18 (the ML-KEM test)
         # is merged.
-        default: 441178b3e476546ea7a4bab9a50897a083f275c3
+        default: 57abe8d44cf60902e0a7258c316e90244e2a42fd
         description: >-
           arkavo-org/opentdf-tests ref: 'latest' (tracks main
           branch tip), branch, tag, or SHA.
@@ -93,7 +93,7 @@ jobs:
       fork-channel: ${{ steps.resolve.outputs.fork-channel }}
     env:
       # Pinned until arkavo-org/opentdf-tests#18 is merged.
-      TESTS_REF_IN: ${{ inputs.tests-ref || '441178b3e476546ea7a4bab9a50897a083f275c3' }}
+      TESTS_REF_IN: ${{ inputs.tests-ref || '57abe8d44cf60902e0a7258c316e90244e2a42fd' }}
       # OpenTDFKit writes spec-form policy bindings, which KAS versions before
       # opentdf/platform#4223 reject (arkavo-org/OpenTDFKit#56); the ML-KEM test
       # needs #3814. Both are in service/v0.31.0.
@@ -393,6 +393,7 @@ jobs:
       - name: Platform version
         working-directory: ${{ steps.run-platform.outputs.platform-working-dir }}
         run: |-
+          set -o pipefail # so a failed go run falls back to the tag
           # Last line only (the version is logged to stderr): a first build prints "go: downloading ..." lines,
           # and a multi-line value is not valid for $GITHUB_ENV.
           if PLATFORM_VERSION=$(go run ./service version 2>&1 | tail -n 1 | tr -cd '0-9a-zA-Z.+-') && [[ -n "$PLATFORM_VERSION" ]]; then
