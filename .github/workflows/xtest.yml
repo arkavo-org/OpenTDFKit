@@ -6,13 +6,18 @@
 # platform KAS rewrapping OpenTDFKit's `ec-wrapped` key access objects).
 #
 # Two legs run side by side (matrix `go-source`):
-#   upstream    — go CLI from opentdf/platform (pinned to PR #4063's head until
-#                 an `otdfctl/*` tag includes it; then the latest tag).
+#   upstream    — go CLI from opentdf/platform (the latest `otdfctl/*` tag).
 #   arkavo-fork — go CLI (otdfctl + sdk) built from arkavo-org/opentdf-platform
 #                 at `fork-ref` via the fork's go.work.
 # The platform SERVICE is upstream in both legs: the fork's service auth is
 # CWT-only and cannot start against the harness's Keycloak IdP. Only the go
 # client comes from the fork.
+#
+# ML-KEM-1024: test_mlkem_static.py wraps to the platform KAS's static
+# `mlkem:1024` key (kid m1, served on /kas/v2/kas_public_key) and decrypts through
+# a live KAS rewrap with an ML-KEM-1024 session key. Needs a platform with
+# opentdf/platform#3814 (ML-KEM session keys). The run fails if that test is
+# skipped or absent.
 #
 # Cross-repo: opentdf-tests community-xtest.yml exercises OpenTDFKit the other
 # direction.
@@ -35,24 +40,26 @@ on:
       tests-ref:
         required: false
         type: string
-        # TODO: restore latest once arkavo-org/opentdf-tests#15 is merged.
-        default: b2def7ed69eea5443815203a98af7fa40feb7847
+        # TODO: restore latest once arkavo-org/opentdf-tests#18 (the ML-KEM test)
+        # is merged.
+        default: 441178b3e476546ea7a4bab9a50897a083f275c3
         description: >-
           arkavo-org/opentdf-tests ref: 'latest' (tracks main
           branch tip), branch, tag, or SHA.
       platform-ref:
         required: false
         type: string
-        # TODO: back to `latest` once a service/* release includes
-        # opentdf/platform#4081 (KAS accepts spec Base64(HMAC) policy bindings).
-        default: ca178b05ee15c0ba5b075f0a2b05d1da6dd585bc
+        # service/v0.31.0 has opentdf/platform#4223 (KAS accepts spec
+        # Base64(HMAC) policy bindings) and #3814 (ML-KEM-1024 session keys,
+        # which the ML-KEM test needs).
+        default: service/v0.31.0
         description: "opentdf/platform ref: 'latest'/'lts', branch, tag, or SHA"
       otdfctl-ref:
         required: false
         type: string
-        # TODO: back to `latest` once an otdfctl/* release includes
-        # opentdf/platform#4063 (Go reads the spec manifest.json entry).
-        default: 29498d207c8b7b80ab820ba50b0f674026ab277f
+        # otdfctl/v0.41.0 has opentdf/platform#4063 (Go reads the spec
+        # manifest.json entry) and ML-KEM wrapping / session keys.
+        default: latest
         description: "go/otdfctl peer ref: 'latest'/'lts', branch, tag, or SHA"
       fork-ref:
         required: false
@@ -85,16 +92,15 @@ jobs:
       fork-ref: ${{ steps.resolve.outputs.fork-ref }}
       fork-channel: ${{ steps.resolve.outputs.fork-channel }}
     env:
-      # Swift CLI uses tdf; pin the SDK-aware harness dispatch from opentdf-tests#15.
-      TESTS_REF_IN: ${{ inputs.tests-ref || 'b2def7ed69eea5443815203a98af7fa40feb7847' }}
-      # Pinned until a service/* release includes opentdf/platform#4081:
-      # OpenTDFKit writes spec-form policy bindings, which released KAS
-      # versions reject (arkavo-org/OpenTDFKit#56).
-      PLATFORM_REF_IN: ${{ inputs.platform-ref || 'ca178b05ee15c0ba5b075f0a2b05d1da6dd585bc' }}
-      # Pinned until an otdfctl/* release includes opentdf/platform#4063:
-      # released go reads only 0.manifest.json; this repo writes the spec
-      # name manifest.json.
-      OTDFCTL_REF_IN: ${{ inputs.otdfctl-ref || '29498d207c8b7b80ab820ba50b0f674026ab277f' }}
+      # Pinned until arkavo-org/opentdf-tests#18 is merged.
+      TESTS_REF_IN: ${{ inputs.tests-ref || '441178b3e476546ea7a4bab9a50897a083f275c3' }}
+      # OpenTDFKit writes spec-form policy bindings, which KAS versions before
+      # opentdf/platform#4223 reject (arkavo-org/OpenTDFKit#56); the ML-KEM test
+      # needs #3814. Both are in service/v0.31.0.
+      PLATFORM_REF_IN: ${{ inputs.platform-ref || 'service/v0.31.0' }}
+      # Released go before opentdf/platform#4063 reads only 0.manifest.json; this
+      # repo writes the spec name manifest.json. Latest has it.
+      OTDFCTL_REF_IN: ${{ inputs.otdfctl-ref || 'latest' }}
       FORK_REF_IN: ${{ inputs.fork-ref || 'main' }}
       GH_TOKEN: ${{ github.token }}
       # Harness main; SDK PRs pick up infra fixes without a re-tag.
@@ -199,9 +205,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # upstream: go CLI from opentdf/platform, pinned to PR #4063's head
-        #   commit 29498d20 (reads the spec manifest.json) until an otdfctl/*
-        #   tag ships it.
+        # upstream: go CLI from opentdf/platform at the latest otdfctl/* tag.
         # arkavo-fork: otdfctl + sdk from arkavo-org/opentdf-platform@fork-ref.
         go-source: [upstream, arkavo-fork]
     permissions:
@@ -373,11 +377,25 @@ jobs:
           ./sdk/swift/dist/main/cli.sh supports tdf
           ./sdk/swift/dist/main/cli.sh supports hexless
           ./sdk/swift/dist/main/cli.sh supports ecwrap
+          ./sdk/swift/dist/main/cli.sh supports mlkem1024-wrap
+
+      - name: Require the platform KAS to serve mlkem:1024
+        run: |-
+          set -euo pipefail
+          # A missing key must fail here, not turn the ML-KEM test into a skip.
+          body=$(curl -fsS -X POST "http://localhost:8080/kas.AccessService/PublicKey" \
+            -H 'Content-Type: application/json' \
+            -d '{"algorithm":"mlkem:1024"}')
+          echo "$body" | jq -e '.kid != null and (.publicKey | length > 0)' >/dev/null \
+            || { echo "::error::KAS has no mlkem:1024 key: $body"; exit 1; }
+          echo "KAS mlkem:1024 kid=$(echo "$body" | jq -r .kid) publicKey chars=$(echo "$body" | jq -r '.publicKey | length')"
 
       - name: Platform version
         working-directory: ${{ steps.run-platform.outputs.platform-working-dir }}
         run: |-
-          if PLATFORM_VERSION=$(go run ./service version 2>&1); then
+          # Last line only (the version is logged to stderr): a first build prints "go: downloading ..." lines,
+          # and a multi-line value is not valid for $GITHUB_ENV.
+          if PLATFORM_VERSION=$(go run ./service version 2>&1 | tail -n 1 | tr -cd '0-9a-zA-Z.+-') && [[ -n "$PLATFORM_VERSION" ]]; then
             echo "PLATFORM_VERSION=$PLATFORM_VERSION" >> "$GITHUB_ENV"
           else
             echo "PLATFORM_VERSION=${PLATFORM_TAG}" >> "$GITHUB_ENV"
@@ -428,8 +446,44 @@ jobs:
             --focus swift \
             -m stage1 \
             -ra -v \
-            test_tdfs.py \
+            test_tdfs.py test_mlkem_static.py \
             | tee test-results/opentdfkit-xtest.log
+
+      - name: Require the ML-KEM-1024 live test to have run
+        if: success()
+        working-directory: otdftests/xtest
+        env:
+          PLATFORM_LOG_FILE: "../../${{ steps.run-platform.outputs.platform-log-file }}"
+        run: |-
+          set -euo pipefail
+          python3 -I - <<'PY'
+          import sys
+          import xml.etree.ElementTree as ET
+
+          name = "test_mlkem_1024_static_key_roundtrip"
+          passed, bad = [], []
+          for tc in ET.parse("test-results/opentdfkit-xtest.junit.xml").iter("testcase"):
+              if not tc.get("name", "").startswith(name):
+                  continue
+              skip = tc.find("skipped")
+              if tc.find("failure") is not None or tc.find("error") is not None:
+                  bad.append(f"{tc.get('name')}: failed")
+              elif skip is not None:
+                  # A go peer may lack the wrap or the ML-KEM session key (the
+                  # arkavo-fork build), or neither encrypt nor decrypt SDK is in focus.
+                  msg = skip.get("message") or ""
+                  if not any(m in msg for m in ("[mlkem1024-wrap]", "[session-key-mlkem]", "Not in focus")):
+                      bad.append(f"{tc.get('name')}: skipped: {skip.get('message')}")
+              else:
+                  passed.append(tc.get("name"))
+          print("ML-KEM-1024 live cases passed:", *passed, sep="\n  ")
+          if bad:
+              sys.exit("ML-KEM-1024 live test did not run clean:\n  " + "\n  ".join(bad))
+          if not any(n.count("swift@main") == 2 for n in passed):
+              sys.exit("the swift -> swift ML-KEM-1024 case did not pass")
+          PY
+          echo "--- platform log: mlkem rewrap ---"
+          grep -i 'mlkem\|ml-kem' "${PLATFORM_LOG_FILE}" | grep -i 'rewrap' | tail -n 20 || true
 
       - name: Upload results
         if: success() || failure()

@@ -798,6 +798,11 @@ struct OpenTDFKitCLI {
             // (go SDK scheme) to the KAS's P-256 key; decrypt always rewraps with
             // an EC P-256 session key.
             return 0
+        case "mlkem1024-wrap":
+            // XT_WITH_MLKEM=true: encrypt writes an mlkem-wrapped key access object
+            // to the KAS's ML-KEM-1024 key; decrypt rewraps it with an ML-KEM-1024
+            // session key. Narrower than xtest's mechanism-mlkem (below).
+            return 0
         case "assertions", "assertion_verification",
              "attribute_traversal", "audit_logging", "autoconfigure",
              "better-messages-2024", "bulk_rewrap", "dpop", "dpop_nonce_challenge",
