@@ -395,9 +395,9 @@ jobs:
       - name: Platform version
         working-directory: ${{ steps.run-platform.outputs.platform-working-dir }}
         run: |-
-          # stdout only, last line: a first build prints "go: downloading ..." lines,
+          # Last line only (the version is logged to stderr): a first build prints "go: downloading ..." lines,
           # and a multi-line value is not valid for $GITHUB_ENV.
-          if PLATFORM_VERSION=$(go run ./service version 2>/dev/null | tail -n 1 | tr -cd '0-9a-zA-Z.+-') && [[ -n "$PLATFORM_VERSION" ]]; then
+          if PLATFORM_VERSION=$(go run ./service version 2>&1 | tail -n 1 | tr -cd '0-9a-zA-Z.+-') && [[ -n "$PLATFORM_VERSION" ]]; then
             echo "PLATFORM_VERSION=$PLATFORM_VERSION" >> "$GITHUB_ENV"
           else
             echo "PLATFORM_VERSION=${PLATFORM_TAG}" >> "$GITHUB_ENV"
