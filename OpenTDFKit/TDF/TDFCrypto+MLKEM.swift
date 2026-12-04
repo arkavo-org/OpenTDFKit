@@ -89,18 +89,12 @@ public extension TDFCrypto {
 }
 
 extension TDFCrypto {
-    /// Whether `pem` names an ML-KEM key (any parameter set), well formed or not,
-    /// so such a key is refused as ML-KEM and never tried as EC or RSA.
-    static func namesMLKEM(pem: String) -> Bool {
-        MLKEMEncoding.publicKeyDER(fromPEM: pem)?.prefix(24).range(of: MLKEMEncoding.algorithmOIDPrefix) != nil
-    }
-
     /// The payload bytes of a TDF-JSON or TDF-CBOR container. With an ML-KEM KAS
     /// key they are `ciphertext ‖ tag`, the IV being in `method.iv` only (the draft
     /// and opentdf-rs). The legacy EC containers keep the IV in front, where
     /// released OpenTDFKit readers expect it.
-    static func inlinePayload(iv: Data, ciphertext: Data, tag: Data, kasPublicKeyPEM: String) -> Data {
-        (namesMLKEM(pem: kasPublicKeyPEM) ? Data() : iv) + ciphertext + tag
+    static func inlinePayload(iv: Data, ciphertext: Data, tag: Data, kasKeyIsEC: Bool) -> Data {
+        (kasKeyIsEC ? iv : Data()) + ciphertext + tag
     }
 
     /// A TDF-JSON or TDF-CBOR payload in either layout `inlinePayload` writes, as
@@ -125,12 +119,12 @@ extension TDFCrypto {
         return (information, iv + payload)
     }
 
-    /// The key access object of a TDF-JSON or TDF-CBOR container. The KAS key
-    /// picks the wrap, as in opentdf-rs: ML-KEM-1024 gives `mlkem-wrapped`, EC
-    /// P-256 the legacy draft-00 EC wrap.
+    /// The key access object of a TDF-JSON or TDF-CBOR container: `mlkem-wrapped`, or
+    /// the legacy draft-00 EC wrap for an EC P-256 KAS key.
     static func inlineContainerKeyAccessObject(
         kasURL: URL,
         kasPublicKeyPEM: String,
+        kasKeyIsEC: Bool,
         kid: String?,
         policy: TDFPolicy,
         symmetricKey: SymmetricKey,
@@ -138,19 +132,19 @@ extension TDFCrypto {
         let type: TDFKeyAccessObject.AccessType
         let wrappedKey: String
         let ephemeralPublicKey: String?
-        if namesMLKEM(pem: kasPublicKeyPEM) {
-            try TDFEncryptError.requireMLKEMKeyID(kid)
-            type = .mlkemWrapped
-            wrappedKey = try wrapSymmetricKeyWithMLKEM1024(
-                publicKey: loadMLKEM1024PublicKey(fromPEM: kasPublicKeyPEM),
-                symmetricKey: symmetricKey,
-            ).base64EncodedString()
-            ephemeralPublicKey = nil
-        } else {
+        if kasKeyIsEC {
             let wrapped = try wrapSymmetricKeyWithEC(publicKeyPEM: kasPublicKeyPEM, symmetricKey: symmetricKey)
             type = .ecWrapped
             wrappedKey = wrapped.wrappedKey
             ephemeralPublicKey = wrapped.ephemeralPublicKey
+        } else {
+            // The key first, so a classical key is reported as that, not as a missing kid.
+            let publicKey = try loadMLKEM1024PublicKey(fromPEM: kasPublicKeyPEM)
+            try TDFEncryptError.requireMLKEMKeyID(kid)
+            type = .mlkemWrapped
+            wrappedKey = try wrapSymmetricKeyWithMLKEM1024(publicKey: publicKey, symmetricKey: symmetricKey)
+                .base64EncodedString()
+            ephemeralPublicKey = nil
         }
         return TDFKeyAccessObject(
             type: type,

@@ -124,13 +124,6 @@ final class MLKEMKeyWrapTests: XCTestCase {
         }
     }
 
-    func testNamesMLKEMTellsMLKEMKeysFromOthers() throws {
-        XCTAssertTrue(try TDFCrypto.namesMLKEM(pem: TDFCrypto.mlkem1024PublicKeyPEM(MLKEM1024.PrivateKey().publicKey)))
-        XCTAssertTrue(try TDFCrypto.namesMLKEM(pem: Self.mlkem768PEM()), "so it is refused as ML-KEM, not tried as EC")
-        XCTAssertFalse(TDFCrypto.namesMLKEM(pem: P256.KeyAgreement.PrivateKey().publicKey.pemRepresentation))
-        XCTAssertFalse(TDFCrypto.namesMLKEM(pem: "nonsense"))
-    }
-
     /// SubjectPublicKeyInfo with `id-alg-ml-kem-768`.
     static func mlkem768PEM() throws -> String {
         let header = Data([

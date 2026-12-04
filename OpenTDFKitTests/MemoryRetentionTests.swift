@@ -92,7 +92,7 @@ final class MemoryRetentionTests: XCTestCase {
     private func makeConfiguration() throws -> TDFEncryptionConfiguration {
         try TDFEncryptionConfiguration(
             kas: TDFKasInfo(url: URL(string: "https://kas.example.com/kas")!,
-                            publicKeyPEM: TDFSegmentedPayloadTests.makeRSAPublicKeyPEM()),
+                            publicKeyPEM: TDFSegmentedPayloadTests.makeRSAPublicKeyPEM(), keyType: .rsa),
             policy: TDFPolicy(json: Data(#"{"uuid":"u","body":{"dataAttributes":[],"dissem":[]}}"#.utf8)),
         )
     }

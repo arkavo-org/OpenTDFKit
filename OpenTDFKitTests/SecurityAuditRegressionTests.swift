@@ -653,7 +653,7 @@ final class SecurityAuditRegressionTests: XCTestCase {
 
     func testTDFDecryptorVerifiesPolicyBindingAndKeyBitCount() throws {
         let rsa = try TDFSegmentedPayloadTests.makeRSAKeyPair()
-        let kasInfo = TDFKasInfo(url: URL(string: "https://kas.example.com/kas")!, publicKeyPEM: rsa.publicKeyPEM, kid: "r1")
+        let kasInfo = TDFKasInfo(url: URL(string: "https://kas.example.com/kas")!, publicKeyPEM: rsa.publicKeyPEM, kid: "r1", keyType: .rsa)
         let policy = try TDFPolicy(json: Data(#"{"uuid":"p1","body":{"dataAttributes":[],"dissem":[]}}"#.utf8))
         let config = TDFEncryptionConfiguration(kas: kasInfo, policy: policy, keySize: .bits256)
         let result = try TDFEncryptor().encrypt(plaintext: Data("hello".utf8), configuration: config)
@@ -728,7 +728,7 @@ final class SecurityAuditRegressionTests: XCTestCase {
         // TDF-JSON: tamper policy
         let jsonRes = try TDFJSONBuilder()
             .kasURL(URL(string: "https://kas.example.com")!)
-            .kasPublicKey(ecKey.publicKey.pemRepresentation)
+            .kasECPublicKey(ecKey.publicKey.pemRepresentation)
             .policy(policy)
             .encrypt(plaintext: Data("json secret".utf8))
 
@@ -766,7 +766,7 @@ final class SecurityAuditRegressionTests: XCTestCase {
         // TDF-CBOR: tamper integrity root signature
         let cborRes = try TDFCBORBuilder()
             .kasURL(URL(string: "https://kas.example.com")!)
-            .kasPublicKey(ecKey.publicKey.pemRepresentation)
+            .kasECPublicKey(ecKey.publicKey.pemRepresentation)
             .policy(policy)
             .encrypt(plaintext: Data("cbor secret".utf8))
 
@@ -1284,7 +1284,7 @@ final class SecurityAuditRegressionTests: XCTestCase {
 
     func testEncryptRejectsOverflowingSegmentSizeWithoutTrapping() throws {
         let rsa = try TDFSegmentedPayloadTests.makeRSAKeyPair()
-        let kasInfo = TDFKasInfo(url: URL(string: "https://kas.example.com/kas")!, publicKeyPEM: rsa.publicKeyPEM, kid: "r1")
+        let kasInfo = TDFKasInfo(url: URL(string: "https://kas.example.com/kas")!, publicKeyPEM: rsa.publicKeyPEM, kid: "r1", keyType: .rsa)
         let policy = try TDFPolicy(json: Data(#"{"uuid":"u","body":{"dataAttributes":[],"dissem":[]}}"#.utf8))
         let config = TDFEncryptionConfiguration(kas: kasInfo, policy: policy)
 

@@ -333,6 +333,26 @@ final class MLKEMRewrapTests: XCTestCase {
         XCTAssertEqual(member(objects.first, TDFCBORKeyAccessKey.type.rawValue), .unsignedInt(2))
     }
 
+    /// An EC key is wrapped to only when the caller says it is one.
+    func testInlineBuildersRefuseAnUnnamedECKey() throws {
+        let pem = P256.KeyAgreement.PrivateKey().publicKey.pemRepresentation
+        let policy = try Self.policy()
+        let json = TDFJSONBuilder().kasURL(kasURL).policy(policy)
+        let cbor = TDFCBORBuilder().kasURL(kasURL).policy(policy)
+        for encrypt in [
+            { _ = try json.kasPublicKey(pem).encrypt(plaintext: self.plaintext) },
+            { _ = try cbor.kasPublicKey(pem).encrypt(plaintext: self.plaintext) },
+        ] {
+            XCTAssertThrowsError(try encrypt()) {
+                guard case TDFCryptoError.invalidMLKEMPublicKey = $0 else {
+                    return XCTFail("\($0)")
+                }
+            }
+        }
+        let named = try json.kasECPublicKey(pem).encrypt(plaintext: plaintext)
+        XCTAssertEqual(named.container.encryptionInformation.keyAccess.map(\.type), [.ecWrapped])
+    }
+
     func testInlineBuildersRefuseAMissingKidAndMLKEM768() throws {
         let pem = try TDFCrypto.mlkem1024PublicKeyPEM(MLKEM1024.PrivateKey().publicKey)
         let policy = try Self.policy()

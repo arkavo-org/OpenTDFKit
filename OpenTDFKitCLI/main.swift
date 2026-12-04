@@ -158,8 +158,10 @@ struct OpenTDFKitCLI {
           CLIENTSECRET       OAuth client secret
           KASURL             KAS endpoint URL
           PLATFORMURL        Platform endpoint URL
-          XT_WITH_ECWRAP     true: tdf encrypt wraps to the KAS EC P-256 key (ec-wrapped)
+          XT_WITH_ECWRAP     true: encrypt wraps to the KAS EC P-256 key (ec-wrapped)
           XT_WITH_MLKEM      true: tdf encrypt wraps to the KAS ML-KEM-1024 key (mlkem-wrapped)
+                             Without either, tdf wraps to the KAS RSA key (as xtest
+                             expects); json and cbor use ML-KEM-1024
 
         Examples:
           OpenTDFKitCLI encrypt input.txt output.ntdf nano

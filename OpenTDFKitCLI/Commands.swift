@@ -1200,9 +1200,10 @@ extension Commands {
         let publicKeyPEM = try loadKASPublicKeyPEM()
         let policy = try loadPolicy()
 
-        let builder = TDFJSONBuilder()
-            .kasURL(kasURL)
-            .kasPublicKey(publicKeyPEM)
+        let base = TDFJSONBuilder().kasURL(kasURL)
+        let builder = env["XT_WITH_ECWRAP"] == "true"
+            ? base.kasECPublicKey(publicKeyPEM)
+            : base.kasPublicKey(publicKeyPEM)
 
         let builderWithKid: TDFJSONBuilder = if let kid = env["TDF_KAS_KID"] {
             builder.kasKid(kid)
@@ -1249,9 +1250,10 @@ extension Commands {
         let publicKeyPEM = try loadKASPublicKeyPEM()
         let policy = try loadPolicy()
 
-        let builder = TDFCBORBuilder()
-            .kasURL(kasURL)
-            .kasPublicKey(publicKeyPEM)
+        let base = TDFCBORBuilder().kasURL(kasURL)
+        let builder = env["XT_WITH_ECWRAP"] == "true"
+            ? base.kasECPublicKey(publicKeyPEM)
+            : base.kasPublicKey(publicKeyPEM)
 
         let builderWithKid: TDFCBORBuilder = if let kid = env["TDF_KAS_KID"] {
             builder.kasKid(kid)

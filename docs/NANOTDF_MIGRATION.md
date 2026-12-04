@@ -86,7 +86,8 @@ let policy = TDFPolicy(
 // Build and encrypt in one fluent chain
 let result = try TDFCBORBuilder()
     .kasURL(URL(string: "https://kas.example.com")!)
-    .kasPublicKey(kasPublicKeyPEM)
+    .kasPublicKey(kasPublicKeyPEM) // ML-KEM-1024
+    .kasKid(kasKeyID)
     .policy(policy)
     .mimeType("application/octet-stream")
     .encrypt(plaintext: plaintextData)
@@ -193,7 +194,8 @@ let nanoTDF = try parser.parseNanoTDF()
 // Write TDF-CBOR to file
 let result = try TDFCBORBuilder()
     .kasURL(kasURL)
-    .kasPublicKey(kasPublicKeyPEM)
+    .kasPublicKey(kasPublicKeyPEM) // ML-KEM-1024
+    .kasKid(kasKeyID)
     .policy(policy)
     .encrypt(plaintext: data)
 try result.container.serializedData().write(to: fileURL)
@@ -256,7 +258,8 @@ do {
 do {
     let result = try TDFCBORBuilder()
         .kasURL(kasURL)
-        .kasPublicKey(pem)
+        .kasPublicKey(pem) // ML-KEM-1024
+        .kasKid(kasKeyID)
         .policy(policy)
         .encrypt(plaintext: data)
 } catch TDFCBORError.encryptionFailed(let message) {
@@ -293,7 +296,8 @@ TDF-CBOR provides better cross-SDK interoperability:
 // Swift SDK creates TDF-CBOR
 let swiftCBOR = try TDFCBORBuilder()
     .kasURL(kasURL)
-    .kasPublicKey(pem)
+    .kasPublicKey(pem) // ML-KEM-1024
+    .kasKid(kasKeyID)
     .policy(policy)
     .encrypt(plaintext: data)
 

@@ -150,7 +150,7 @@ final class TDFSpecAlignmentTests: XCTestCase {
 
     private func makeConfiguration() throws -> TDFEncryptionConfiguration {
         let pem = try XCTUnwrap(Self.kasPublicKeyPEM)
-        let kasInfo = try TDFKasInfo(url: XCTUnwrap(URL(string: "https://kas.example.com/kas")), publicKeyPEM: pem, kid: "r1")
+        let kasInfo = try TDFKasInfo(url: XCTUnwrap(URL(string: "https://kas.example.com/kas")), publicKeyPEM: pem, kid: "r1", keyType: .rsa)
         let policy = try TDFPolicy(json: Data(#"{"uuid":"3f1c2d4e-5a6b-4c7d-8e9f-0a1b2c3d4e5f","body":{"dataAttributes":[],"dissem":[]}}"#.utf8))
         return TDFEncryptionConfiguration(kas: kasInfo, policy: policy)
     }

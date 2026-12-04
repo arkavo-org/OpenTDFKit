@@ -122,12 +122,35 @@ final class TDFKASEncryptorTests: XCTestCase {
         }
     }
 
-    /// The default key type is RSA and writes today's `wrapped` key access object.
+    /// New TDFs are ML-KEM-1024 unless the caller names another kind of key.
+    func testDefaultKeyTypeIsMLKEM1024() throws {
+        let url = try XCTUnwrap(URL(string: "https://kas.example.com"))
+        let pem = try TDFCrypto.mlkem1024PublicKeyPEM(MLKEM1024.PrivateKey().publicKey)
+        let result = try TDFEncryptor().encrypt(
+            plaintext: Data("x".utf8),
+            configuration: Self.configuration(TDFKasInfo(url: url, publicKeyPEM: pem, kid: "m1")),
+        )
+        XCTAssertEqual(result.container.manifest.encryptionInformation.keyAccess.map(\.type), [.mlkemWrapped])
+    }
+
+    /// What a 5.x caller that relied on the RSA default gets, with or without a `kid`.
+    func testClassicalKeyWithoutItsKeyTypeIsRefused() throws {
+        let url = try XCTUnwrap(URL(string: "https://kas.example.com"))
+        let rsa = try TDFSegmentedPayloadTests.makeRSAPublicKeyPEM()
+        for kid in ["r1", nil] {
+            try assertEveryEntryPointRefuses(Self.configuration(TDFKasInfo(url: url, publicKeyPEM: rsa, kid: kid))) {
+                guard case TDFCryptoError.invalidMLKEMPublicKey = $0 else {
+                    return XCTFail("\($0)")
+                }
+            }
+        }
+    }
+
+    /// `.rsa` writes the same `wrapped` key access object as before.
     func testRSAKasOutputIsUnchanged() throws {
         let url = try XCTUnwrap(URL(string: "https://kas.example.com"))
         let (publicKeyPEM, privateKey) = try TDFSegmentedPayloadTests.makeRSAKeyPair()
-        let kas = TDFKasInfo(url: url, publicKeyPEM: publicKeyPEM, kid: "r1")
-        XCTAssertEqual(kas.keyType, .rsa)
+        let kas = TDFKasInfo(url: url, publicKeyPEM: publicKeyPEM, kid: "r1", keyType: .rsa)
         let result = try TDFEncryptor().encrypt(plaintext: Data("x".utf8), configuration: Self.configuration(kas))
         let encryption = result.container.manifest.encryptionInformation
         let kao = try XCTUnwrap(encryption.keyAccess.first)
@@ -273,7 +296,7 @@ final class TDFKASEncryptorTests: XCTestCase {
         let url = try XCTUnwrap(URL(string: "https://kas.example.com"))
         return try [
             TDFKasInfo(url: url, publicKeyPEM: TDFSegmentedPayloadTests.makeRSAPublicKeyPEM(), kid: "e1", keyType: .ecP256),
-            TDFKasInfo(url: url, publicKeyPEM: P256.KeyAgreement.PrivateKey().publicKey.pemRepresentation, kid: "r1"),
+            TDFKasInfo(url: url, publicKeyPEM: P256.KeyAgreement.PrivateKey().publicKey.pemRepresentation, kid: "r1", keyType: .rsa),
         ]
     }
 

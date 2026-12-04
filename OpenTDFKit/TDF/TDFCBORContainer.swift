@@ -48,6 +48,7 @@ public struct TDFCBORContainer: TrustedDataContainer, Sendable {
 public struct TDFCBORBuilder: Sendable {
     private var kasURL: URL?
     private var kasPublicKeyPEM: String?
+    private var kasKeyIsEC = false
     private var kasKid: String?
     private var mimeType: String?
     private var includeCreated: Bool = true
@@ -65,12 +66,21 @@ public struct TDFCBORBuilder: Sendable {
         return copy
     }
 
-    /// Set the KAS public key PEM. An ML-KEM-1024 key (the CNSA 2.0 path for new
-    /// content) gives an `mlkem-wrapped` key access object and needs `kasKid`; an
-    /// EC P-256 key gives the legacy EC wrap. ML-KEM-768 is refused.
+    /// Set the KAS's ML-KEM-1024 public key PEM, which gives an `mlkem-wrapped` key
+    /// access object and needs `kasKid`. Any other key is refused.
     public func kasPublicKey(_ pem: String) -> TDFCBORBuilder {
         var copy = self
         copy.kasPublicKeyPEM = pem
+        copy.kasKeyIsEC = false
+        return copy
+    }
+
+    /// Set an EC P-256 KAS public key PEM instead, for a KAS with no ML-KEM key. This
+    /// gives the legacy EC wrap, which is not quantum-safe.
+    public func kasECPublicKey(_ pem: String) -> TDFCBORBuilder {
+        var copy = self
+        copy.kasPublicKeyPEM = pem
+        copy.kasKeyIsEC = true
         return copy
     }
 
@@ -124,7 +134,7 @@ public struct TDFCBORBuilder: Sendable {
         )
 
         let payloadData = TDFCrypto.inlinePayload(
-            iv: iv, ciphertext: ciphertext, tag: tag, kasPublicKeyPEM: kasPublicKeyPEM,
+            iv: iv, ciphertext: ciphertext, tag: tag, kasKeyIsEC: kasKeyIsEC,
         )
 
         // OpenTDF GMAC = AES-GCM tag (last 16 bytes of encrypted segment)
@@ -138,6 +148,7 @@ public struct TDFCBORBuilder: Sendable {
         let keyAccessObject = try TDFCrypto.inlineContainerKeyAccessObject(
             kasURL: kasURL,
             kasPublicKeyPEM: kasPublicKeyPEM,
+            kasKeyIsEC: kasKeyIsEC,
             kid: kasKid,
             policy: policy,
             symmetricKey: symmetricKey,

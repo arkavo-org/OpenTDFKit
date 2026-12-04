@@ -65,7 +65,7 @@ enum E2EBenchmark {
         }
 
         let configuration = try TDFEncryptionConfiguration(
-            kas: TDFKasInfo(url: kasURL, publicKeyPEM: kasKey.pem, kid: kasKey.kid),
+            kas: TDFKasInfo(url: kasURL, publicKeyPEM: kasKey.pem, kid: kasKey.kid, keyType: .rsa),
             policy: TDFPolicy(json: Config.defaultPolicyData(env: env)),
             mimeType: "application/octet-stream",
         )

@@ -832,7 +832,7 @@ public enum TDFCryptoError: Error, CustomStringConvertible {
         case let .ecKeyAgreementFailed(reason):
             return "EC key agreement failed: \(reason)"
         case .invalidMLKEMPublicKey:
-            return "Not an ML-KEM-1024 public key"
+            return "Not an ML-KEM-1024 public key. New TDFs use ML-KEM-1024 unless an RSA or EC KAS key is named as such"
         case let .unsupportedCurve(curve):
             return "Unsupported EC curve: \(curve)"
         case let .decryptionFailed(reason):

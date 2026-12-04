@@ -169,6 +169,7 @@ final class StandardTDFTests: XCTestCase {
             url: URL(string: "http://localhost:8080/kas")!,
             publicKeyPEM: keyPair.publicKeyPEM,
             kid: "test-key-1",
+            keyType: .rsa,
         )
 
         let policy = try TDFPolicy(json: """
@@ -552,6 +553,7 @@ final class StandardTDFTests: XCTestCase {
             url: URL(string: "http://localhost:8080/kas")!,
             publicKeyPEM: keyPair.publicKeyPEM,
             kid: "test-key",
+            keyType: .rsa,
         )
 
         let policy = try TDFPolicy(json: """
@@ -818,7 +820,7 @@ final class StandardTDFTests: XCTestCase {
     func testPerformanceEncryption1KB() throws {
         let plaintext = Data(repeating: 0x41, count: 1024)
         let keyPair = try generateTestRSAKeyPair()
-        let kasInfo = TDFKasInfo(url: URL(string: "http://localhost:8080/kas")!, publicKeyPEM: keyPair.publicKeyPEM, kid: "perf-test")
+        let kasInfo = TDFKasInfo(url: URL(string: "http://localhost:8080/kas")!, publicKeyPEM: keyPair.publicKeyPEM, kid: "perf-test", keyType: .rsa)
         let policy = try TDFPolicy(json: """
         {"uuid":"perf-test","body":{"dataAttributes":[],"dissem":[]}}
         """.data(using: .utf8)!)
@@ -833,7 +835,7 @@ final class StandardTDFTests: XCTestCase {
     func testPerformanceEncryption100KB() throws {
         let plaintext = Data(repeating: 0x41, count: 100 * 1024)
         let keyPair = try generateTestRSAKeyPair()
-        let kasInfo = TDFKasInfo(url: URL(string: "http://localhost:8080/kas")!, publicKeyPEM: keyPair.publicKeyPEM, kid: "perf-test")
+        let kasInfo = TDFKasInfo(url: URL(string: "http://localhost:8080/kas")!, publicKeyPEM: keyPair.publicKeyPEM, kid: "perf-test", keyType: .rsa)
         let policy = try TDFPolicy(json: """
         {"uuid":"perf-test","body":{"dataAttributes":[],"dissem":[]}}
         """.data(using: .utf8)!)
@@ -848,7 +850,7 @@ final class StandardTDFTests: XCTestCase {
     func testPerformanceDecryption1KB() throws {
         let plaintext = Data(repeating: 0x41, count: 1024)
         let keyPair = try generateTestRSAKeyPair()
-        let kasInfo = TDFKasInfo(url: URL(string: "http://localhost:8080/kas")!, publicKeyPEM: keyPair.publicKeyPEM, kid: "perf-test")
+        let kasInfo = TDFKasInfo(url: URL(string: "http://localhost:8080/kas")!, publicKeyPEM: keyPair.publicKeyPEM, kid: "perf-test", keyType: .rsa)
         let policy = try TDFPolicy(json: """
         {"uuid":"perf-test","body":{"dataAttributes":[],"dissem":[]}}
         """.data(using: .utf8)!)
@@ -865,7 +867,7 @@ final class StandardTDFTests: XCTestCase {
     func testPerformanceDecryption100KB() throws {
         let plaintext = Data(repeating: 0x41, count: 100 * 1024)
         let keyPair = try generateTestRSAKeyPair()
-        let kasInfo = TDFKasInfo(url: URL(string: "http://localhost:8080/kas")!, publicKeyPEM: keyPair.publicKeyPEM, kid: "perf-test")
+        let kasInfo = TDFKasInfo(url: URL(string: "http://localhost:8080/kas")!, publicKeyPEM: keyPair.publicKeyPEM, kid: "perf-test", keyType: .rsa)
         let policy = try TDFPolicy(json: """
         {"uuid":"perf-test","body":{"dataAttributes":[],"dissem":[]}}
         """.data(using: .utf8)!)
@@ -936,6 +938,7 @@ final class StandardTDFTests: XCTestCase {
             url: URL(string: "http://localhost:8080/kas")!,
             publicKeyPEM: keyPair.publicKeyPEM,
             kid: "test-key-128",
+            keyType: .rsa,
         )
 
         let policy = try TDFPolicy(json: """
@@ -988,6 +991,7 @@ final class StandardTDFTests: XCTestCase {
             url: URL(string: "http://localhost:8080/kas")!,
             publicKeyPEM: keyPair.publicKeyPEM,
             kid: "test-key-256",
+            keyType: .rsa,
         )
 
         let policy = try TDFPolicy(json: """
@@ -1062,6 +1066,7 @@ final class StandardTDFTests: XCTestCase {
         let kasInfo = TDFKasInfo(
             url: URL(string: "http://localhost:8080/kas")!,
             publicKeyPEM: keyPair.publicKeyPEM,
+            keyType: .rsa,
         )
 
         let policy = try TDFPolicy(json: """
@@ -1120,7 +1125,7 @@ final class StandardTDFTests: XCTestCase {
 
         let result = try TDFJSONBuilder()
             .kasURL(URL(string: "http://localhost:8080/kas")!)
-            .kasPublicKey(keyPair.publicKeyPEM)
+            .kasECPublicKey(keyPair.publicKeyPEM)
             .policy(policy)
             .encrypt(plaintext: testPlaintext)
 
@@ -1141,7 +1146,7 @@ final class StandardTDFTests: XCTestCase {
 
         let result = try TDFCBORBuilder()
             .kasURL(URL(string: "http://localhost:8080/kas")!)
-            .kasPublicKey(keyPair.publicKeyPEM)
+            .kasECPublicKey(keyPair.publicKeyPEM)
             .policy(policy)
             .encrypt(plaintext: testPlaintext)
 
@@ -1167,7 +1172,7 @@ final class StandardTDFTests: XCTestCase {
 
         let result = try TDFCBORBuilder()
             .kasURL(URL(string: "http://localhost:8080/kas")!)
-            .kasPublicKey(keyPair.publicKeyPEM)
+            .kasECPublicKey(keyPair.publicKeyPEM)
             .policy(policy)
             .encrypt(plaintext: testPlaintext)
 
@@ -1185,7 +1190,7 @@ final class StandardTDFTests: XCTestCase {
 
         let result = try TDFCBORBuilder()
             .kasURL(URL(string: "http://localhost:8080/kas")!)
-            .kasPublicKey(keyPair.publicKeyPEM)
+            .kasECPublicKey(keyPair.publicKeyPEM)
             .policy(policy)
             .encrypt(plaintext: testPlaintext)
 

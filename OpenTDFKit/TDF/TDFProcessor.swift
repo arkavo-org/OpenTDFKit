@@ -2,7 +2,9 @@ import CryptoKit
 import Foundation
 
 public struct TDFKasInfo: Sendable {
-    /// The kind of key the KAS holds, which decides how the DEK is wrapped.
+    /// The kind of key the KAS holds, which decides how the DEK is wrapped. New
+    /// TDFs use ML-KEM-1024 unless the caller names a classical kind, for a KAS
+    /// with no ML-KEM key.
     public enum KeyType: Sendable, Equatable {
         /// RSA (2048 bits or more): a `wrapped` key access object, RSA-OAEP.
         case rsa
@@ -26,7 +28,7 @@ public struct TDFKasInfo: Sendable {
         publicKeyPEM: String,
         kid: String? = nil,
         schemaVersion: String? = nil,
-        keyType: KeyType = .rsa,
+        keyType: KeyType = .mlkem1024,
     ) {
         self.url = url
         self.publicKeyPEM = publicKeyPEM

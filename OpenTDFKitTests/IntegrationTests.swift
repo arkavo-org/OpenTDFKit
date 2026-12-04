@@ -354,6 +354,7 @@ final class IntegrationTests: XCTestCase {
             publicKeyPEM: rsaKey.publicKey,
             kid: rsaKey.kid,
             schemaVersion: "1.0",
+            keyType: .rsa,
         )
 
         let policy = try TDFPolicy(json: policyJSON)

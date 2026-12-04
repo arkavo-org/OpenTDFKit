@@ -247,7 +247,7 @@ final class TDFKASTests: XCTestCase {
         let kasKey = P256.KeyAgreement.PrivateKey()
         let result = try TDFJSONBuilder()
             .kasURL(XCTUnwrap(URL(string: "https://kas.example.com")))
-            .kasPublicKey(kasKey.publicKey.pemRepresentation)
+            .kasECPublicKey(kasKey.publicKey.pemRepresentation)
             .kasKid("e1")
             .policy(TDFPolicy(json: Self.policyJSON()))
             .encrypt(plaintext: Data("hello".utf8))
