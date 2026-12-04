@@ -6,8 +6,7 @@
 # platform KAS rewrapping OpenTDFKit's `ec-wrapped` key access objects).
 #
 # Two legs run side by side (matrix `go-source`):
-#   upstream    — go CLI from opentdf/platform (pinned to PR #4063's head until
-#                 an `otdfctl/*` tag includes it; then the latest tag).
+#   upstream    — go CLI from opentdf/platform (the latest `otdfctl/*` tag).
 #   arkavo-fork — go CLI (otdfctl + sdk) built from arkavo-org/opentdf-platform
 #                 at `fork-ref` via the fork's go.work.
 # The platform SERVICE is upstream in both legs: the fork's service auth is
@@ -41,24 +40,27 @@ on:
       tests-ref:
         required: false
         type: string
-        # TODO: restore latest once arkavo-org/opentdf-tests#15 is merged.
-        default: b2def7ed69eea5443815203a98af7fa40feb7847
+        # Branch test/swift-mlkem-live (opentdf-tests#15 is merged); `latest`
+        # once it lands: test_mlkem_static.py, the static mlkem:1024 KAS key and
+        # the mlkem1024-wrap go shim.
+        default: 5e839d98d567546991c3a4825c8edeadf12589bf
         description: >-
           arkavo-org/opentdf-tests ref: 'latest' (tracks main
           branch tip), branch, tag, or SHA.
       platform-ref:
         required: false
         type: string
-        # TODO: back to `latest` once a service/* release includes
-        # opentdf/platform#4081 (KAS accepts spec Base64(HMAC) policy bindings).
-        default: ca178b05ee15c0ba5b075f0a2b05d1da6dd585bc
+        # service/v0.31.0 has opentdf/platform#4223 (KAS accepts spec
+        # Base64(HMAC) policy bindings) and #3814 (ML-KEM-1024 session keys,
+        # which the ML-KEM test needs).
+        default: service/v0.31.0
         description: "opentdf/platform ref: 'latest'/'lts', branch, tag, or SHA"
       otdfctl-ref:
         required: false
         type: string
-        # TODO: back to `latest` once an otdfctl/* release includes
-        # opentdf/platform#4063 (Go reads the spec manifest.json entry).
-        default: 29498d207c8b7b80ab820ba50b0f674026ab277f
+        # otdfctl/v0.41.0 has opentdf/platform#4063 (Go reads the spec
+        # manifest.json entry) and ML-KEM wrapping / session keys.
+        default: latest
         description: "go/otdfctl peer ref: 'latest'/'lts', branch, tag, or SHA"
       fork-ref:
         required: false
@@ -92,15 +94,14 @@ jobs:
       fork-channel: ${{ steps.resolve.outputs.fork-channel }}
     env:
       # Swift CLI uses tdf; pin the SDK-aware harness dispatch from opentdf-tests#15.
-      TESTS_REF_IN: ${{ inputs.tests-ref || 'b2def7ed69eea5443815203a98af7fa40feb7847' }}
-      # Pinned until a service/* release includes opentdf/platform#4081:
-      # OpenTDFKit writes spec-form policy bindings, which released KAS
-      # versions reject (arkavo-org/OpenTDFKit#56).
-      PLATFORM_REF_IN: ${{ inputs.platform-ref || 'ca178b05ee15c0ba5b075f0a2b05d1da6dd585bc' }}
-      # Pinned until an otdfctl/* release includes opentdf/platform#4063:
-      # released go reads only 0.manifest.json; this repo writes the spec
-      # name manifest.json.
-      OTDFCTL_REF_IN: ${{ inputs.otdfctl-ref || '29498d207c8b7b80ab820ba50b0f674026ab277f' }}
+      TESTS_REF_IN: ${{ inputs.tests-ref || '5e839d98d567546991c3a4825c8edeadf12589bf' }}
+      # OpenTDFKit writes spec-form policy bindings, which KAS versions before
+      # opentdf/platform#4223 reject (arkavo-org/OpenTDFKit#56); the ML-KEM test
+      # needs #3814. Both are in service/v0.31.0.
+      PLATFORM_REF_IN: ${{ inputs.platform-ref || 'service/v0.31.0' }}
+      # Released go before opentdf/platform#4063 reads only 0.manifest.json; this
+      # repo writes the spec name manifest.json. Latest has it.
+      OTDFCTL_REF_IN: ${{ inputs.otdfctl-ref || 'latest' }}
       FORK_REF_IN: ${{ inputs.fork-ref || 'main' }}
       GH_TOKEN: ${{ github.token }}
       # Harness main; SDK PRs pick up infra fixes without a re-tag.
@@ -205,9 +206,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # upstream: go CLI from opentdf/platform, pinned to PR #4063's head
-        #   commit 29498d20 (reads the spec manifest.json) until an otdfctl/*
-        #   tag ships it.
+        # upstream: go CLI from opentdf/platform at the latest otdfctl/* tag.
         # arkavo-fork: otdfctl + sdk from arkavo-org/opentdf-platform@fork-ref.
         go-source: [upstream, arkavo-fork]
     permissions:
@@ -471,8 +470,10 @@ jobs:
               if tc.find("failure") is not None or tc.find("error") is not None:
                   bad.append(f"{tc.get('name')}: failed")
               elif skip is not None:
-                  # Only an encrypt SDK without the wrap may skip (go).
-                  if "[mlkem1024-wrap]" not in (skip.get("message") or ""):
+                  # A go peer may lack the wrap or the ML-KEM session key (the
+                  # arkavo-fork build), or neither encrypt nor decrypt SDK is in focus.
+                  msg = skip.get("message") or ""
+                  if not any(m in msg for m in ("[mlkem1024-wrap]", "[session-key-mlkem]", "Not in focus")):
                       bad.append(f"{tc.get('name')}: skipped: {skip.get('message')}")
               else:
                   passed.append(tc.get("name"))
