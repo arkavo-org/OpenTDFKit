@@ -128,9 +128,10 @@ final class MLKEMRewrapTests: XCTestCase {
         let dek = SymmetricKey(size: .bits256)
         let mlkem = try makeManifest([kas.mlkemObject(SymmetricKey(size: .bits256), sid: nil)])
         let outcomes = try await client.rewrapAndUnwrapTDFs([mlkem, makeManifest([kas.ecObject(dek, sid: nil)])])
-        guard case .failed(.requestFailed) = outcomes[0], case let .permitted(key) = outcomes[1] else {
+        guard case let .requestFailed(error) = outcomes[0], case let .permitted(key) = outcomes[1] else {
             return XCTFail("\(outcomes)")
         }
+        XCTAssertEqual(error as? BulkRewrapError, .httpError(400))
         XCTAssertEqual(Self.bytes(key), Self.bytes(dek))
         do {
             _ = try await client.rewrapAndUnwrapTDFs([mlkem])
@@ -138,8 +139,31 @@ final class MLKEMRewrapTests: XCTestCase {
         } catch BulkRewrapError.httpError(400) {}
     }
 
-    /// The P-256 and ML-KEM forms each send their own objects of a mixed manifest,
-    /// and result ids refer to the list for that kind of key.
+    /// Two requests that fail for different reasons keep their own errors.
+    func testBulkRewrapReportsEachRequestsOwnError() async throws {
+        let kas = try FakeMLKEMKAS()
+        let client = try KASRewrapClient(
+            configuration: .forKasConnect("https://kas.example.com"), oauthToken: "token",
+            transport: ScriptedTransport([.init(400), .init(503), .init(401), .init(401)]),
+        )
+        let manifests = try [
+            makeManifest([kas.ecObject(SymmetricKey(size: .bits256), sid: nil)]),
+            makeManifest([kas.mlkemObject(SymmetricKey(size: .bits256), sid: nil)]),
+        ]
+        let errors = try await client.rewrapAndUnwrapTDFs(manifests).map { outcome -> BulkRewrapError? in
+            guard case let .requestFailed(error) = outcome else { return nil }
+            return error as? BulkRewrapError
+        }
+        XCTAssertEqual(errors, [.httpError(503), .httpError(400)])
+        do {
+            _ = try await client.rewrapAndUnwrapTDFs(manifests)
+            XCTFail("expected authenticationFailed")
+        } catch BulkRewrapError.authenticationFailed {}
+    }
+
+    /// On a mixed manifest the ML-KEM form and `prepareRewrap` send their own
+    /// objects. The P-256 `rewrapTDF` refuses, since its result ids index the KAS's
+    /// full list.
     func testEachClientKeySendsItsOwnObjectsOfAMixedManifest() async throws {
         let kas = try FakeMLKEMKAS()
         let client = try makeClient(kas)
@@ -154,12 +178,14 @@ final class MLKEMRewrapTests: XCTestCase {
         XCTAssertEqual(
             try Self.bytes(TDFKAS.unwrap(wrappedKey: wrapped, receiverPrivateKey: mlkemKey)), Self.bytes(shares[1]),
         )
-        let classical = try await client.rewrapTDF(manifest: manifest, clientPrivateKey: P256.KeyAgreement.PrivateKey())
-        XCTAssertEqual(Array(classical.wrappedKeys.keys), ["kao-0"])
+        do {
+            _ = try await client.rewrapTDF(manifest: manifest, clientPrivateKey: P256.KeyAgreement.PrivateKey())
+            XCTFail("expected mlkemSessionKeyRequired")
+        } catch KASRewrapError.mlkemSessionKeyRequired {}
         let prepared = try client.prepareRewrap(manifest: manifest, clientPrivateKey: P256.KeyAgreement.PrivateKey())
         XCTAssertEqual(prepared.keyAccessObjects.map(\.sid), ["b"])
         let requests = await kas.requests
-        XCTAssertEqual(requests.map(\.types), [["mlkem-wrapped"], ["ec-wrapped"]])
+        XCTAssertEqual(requests.map(\.types), [["mlkem-wrapped"]])
     }
 
     // MARK: - On-device KAS

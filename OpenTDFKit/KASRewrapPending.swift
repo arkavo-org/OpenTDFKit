@@ -50,13 +50,13 @@ public extension KASRewrapClient {
 
     /// Builds and signs a Rewrap request for this KAS's key access objects in
     /// `manifest`, without sending it. The policy is sent as the manifest's
-    /// `encryptionInformation.policy` string, unchanged.
+    /// `encryptionInformation.policy` string, unchanged. Sends
+    /// `keyAccessObjects(in:for: .p256)`; `mlkem-wrapped` objects need the
+    /// ML-KEM-1024 form.
     /// - Parameters:
     ///   - manifest: The TDF's manifest.
     ///   - clientPrivateKey: The key the KAS rewraps to; its public key is sent.
     ///   - options: The token's `exp` and an optional extension member.
-    /// Sends `keyAccessObjects(in:for: .p256)`; `mlkem-wrapped` objects need the
-    /// ML-KEM-1024 form.
     /// - Throws: `KASRewrapError.invalidTDFRequest` when no key access object is
     ///   this KAS's, `.mlkemSessionKeyRequired` when all of them need the
     ///   ML-KEM-1024 form, `.invalidRewrapOptions` for a past `exp` or a bad

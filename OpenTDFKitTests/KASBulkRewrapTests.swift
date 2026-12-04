@@ -370,6 +370,8 @@ final class KASBulkRewrapTests: XCTestCase {
             return "denied"
         case let .failed(reason):
             return "failed:\(reason)"
+        case let .requestFailed(error):
+            return "requestFailed:\(error)"
         }
     }
 

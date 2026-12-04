@@ -638,18 +638,19 @@ public final class KASRewrapClient: KASRewrapClientProtocol, Sendable {
     ///   - clientPrivateKey: Client's P-256 private key for ECDH. Its public key is sent in the request
     ///                       and the same key is used to sign the JWT (converted to signing key).
     /// - Returns: Mapping of KeyAccessObjectId to wrapped key data and optional session public key when EC wrapping is used.
-    ///   Id `kao-<i>` is element `i` of `keyAccessObjects(in:for: .p256)`, so
-    ///   `mlkem-wrapped` objects are left out; use the ML-KEM-1024 form for them.
-    /// - Throws: `KASRewrapError.mlkemSessionKeyRequired` when that leaves nothing to send.
+    ///   Id `kao-<i>` is element `i` of `keyAccessObjects(in:)`.
+    /// - Throws: `KASRewrapError.mlkemSessionKeyRequired`, before sending, when this
+    ///   KAS holds an `mlkem-wrapped` object. `rewrapAndUnwrapTDFShares` handles those.
     public func rewrapTDF(
         manifest: TDFManifest,
         clientPrivateKey: P256.KeyAgreement.PrivateKey,
     ) async throws -> TDFKASRewrapResult {
-        try await rewrapTDF(
-            manifest: manifest,
-            keyAccessEntries: classicalKeyAccessObjects(in: manifest),
-            clientPrivateKey: clientPrivateKey,
-        )
+        let entries = keyAccessObjects(in: manifest)
+        // Leaving objects out would shift the ids callers match to `keyAccessObjects(in:)`.
+        guard !entries.contains(where: { $0.type == .mlkemWrapped }) else {
+            throw KASRewrapError.mlkemSessionKeyRequired
+        }
+        return try await rewrapTDF(manifest: manifest, keyAccessEntries: entries, clientPrivateKey: clientPrivateKey)
     }
 
     /// `rewrapTDF` for `entries`, none of which is `mlkem-wrapped`.

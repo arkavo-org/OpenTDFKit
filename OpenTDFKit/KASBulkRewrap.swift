@@ -11,6 +11,10 @@ public enum BulkRewrapOutcome: Sendable {
     case denied
     /// This TDF could not be rewrapped.
     case failed(BulkRewrapFailure)
+    /// The list mixed ML-KEM and other TDFs, and the request holding this one
+    /// failed as a whole. The error is what the call throws when all its TDFs go
+    /// in one request: a `BulkRewrapError`, or the transport's error.
+    case requestFailed(any Error)
 }
 
 /// Why one TDF in a bulk rewrap failed. Carries no server text.
@@ -33,9 +37,6 @@ public enum BulkRewrapFailure: String, Sendable, Equatable, CustomStringConverti
     /// The KAS permitted access but the returned key did not open with the
     /// session key.
     case unwrapFailed
-    /// The list mixed ML-KEM and other TDFs, and the request holding this TDF
-    /// failed as a whole while the other was answered. Retry this TDF.
-    case requestFailed
 
     public var description: String {
         rawValue
@@ -132,9 +133,8 @@ public extension KASRewrapClient {
     ///
     /// A TDF with an `mlkem-wrapped` key access object is rewrapped through it
     /// with an ML-KEM-1024 client key. A list that mixes these with other TDFs is
-    /// sent as two requests. If one fails as a whole, its TDFs fail with
-    /// `.requestFailed` (`.rejected` for `BulkRewrapError.requestRejected`) and the
-    /// other's outcomes stand; the call throws only if both fail.
+    /// sent as two requests. If one fails as a whole, its TDFs get `.requestFailed`
+    /// and the other's outcomes stand; the call throws only if both fail alike.
     ///
     /// - Parameters:
     ///   - manifests: The TDFs to rewrap.
@@ -144,7 +144,7 @@ public extension KASRewrapClient {
     ///   the call fails as a whole (HTTP error, access check unavailable,
     ///   unreadable response), so the caller can retry rather than read it as
     ///   denials; errors from the transport propagate unchanged. With two
-    ///   requests, that is only when both fail or the task is cancelled.
+    ///   requests, that is only when both fail alike or the task is cancelled.
     func rewrapAndUnwrapTDFs(
         _ manifests: [TDFManifest],
         options: BulkRewrapOptions = BulkRewrapOptions(),
@@ -174,8 +174,7 @@ public extension KASRewrapClient {
                 }
                 batches.append((group, clientKey, body))
             }
-            var firstError: (any Error)?
-            var answered = false
+            var failures: [any Error] = []
             for batch in batches {
                 do {
                     for (index, outcome) in try await sendBulkRewrap(
@@ -183,20 +182,20 @@ public extension KASRewrapClient {
                     ) {
                         outcomes[index] = outcome
                     }
-                    answered = true
                 } catch {
                     if Task.isCancelled {
                         throw error
                     }
-                    firstError = firstError ?? error
-                    let rejected = error as? BulkRewrapError == .requestRejected
+                    failures.append(error)
                     for entry in batch.entries {
-                        outcomes[entry.index] = .failed(rejected ? .rejected : .requestFailed)
+                        outcomes[entry.index] = .requestFailed(error)
                     }
                 }
             }
-            if let firstError, !answered {
-                throw firstError
+            if let first = failures.first, failures.count == batches.count,
+               failures.allSatisfy({ $0 as? BulkRewrapError == first as? BulkRewrapError })
+            {
+                throw first
             }
         }
         return outcomes.map { $0 ?? .failed(.noResult) }

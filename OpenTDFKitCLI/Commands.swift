@@ -220,14 +220,45 @@ enum Commands {
         print("  Requesting rewrap from KAS (ephemeral session key)")
 
         // Shares tagged with their split ID; combined per OpenTDF split semantics
-        // (same sid = alternatives, distinct sids XORed).
+        // (same sid = alternatives, distinct sids XORed). ML-KEM objects go first, and
+        // a classical copy is requested only for a split they gave no valid share for.
+        let information = container.manifest.encryptionInformation
+        let mlkem = information.keyAccess.filter { $0.type == .mlkemWrapped }
+        var keyShares = try await rewrapShares(
+            of: mlkem, in: container.manifest, privateKeyPEM: nil, oauthToken: oauthToken,
+        )
+        let opened = Set(mlkem.filter { kao in
+            keyShares.contains { share in
+                (share.sid ?? "") == (kao.sid ?? "") && TDFCrypto.verifyPolicyBinding(
+                    kao.policyBinding, policyBase64: information.policy, symmetricKey: share.key,
+                )
+            }
+        }.map { $0.sid ?? "" })
+        try await keyShares.append(contentsOf: rewrapShares(
+            of: information.keyAccess.filter { $0.type != .mlkemWrapped && !opened.contains($0.sid ?? "") },
+            in: container.manifest, privateKeyPEM: privateKeyPEM, oauthToken: oauthToken,
+        ))
+
+        guard !keyShares.isEmpty else {
+            throw DecryptError.missingWrappedKey
+        }
+
+        return try decryptor.decrypt(container: container, keyShares: keyShares)
+    }
+
+    /// Rewraps `keyAccess`, a part of `manifest`'s key access objects, at each KAS
+    /// they name and returns the shares.
+    private static func rewrapShares(
+        of keyAccess: [TDFKeyAccessObject],
+        in manifest: TDFManifest,
+        privateKeyPEM: String?,
+        oauthToken: String,
+    ) async throws -> [TDFKeyShare] {
+        var manifest = manifest
+        manifest.encryptionInformation.keyAccess = keyAccess
         var keyShares: [TDFKeyShare] = []
-        // KASes with an ML-KEM share come first: once a split is rewrapped through
-        // ML-KEM, a classical copy of it at another KAS is not requested.
-        var manifest = container.manifest
-        let keyAccess = manifest.encryptionInformation.keyAccess
         var kasURLs: [String] = []
-        for kao in keyAccess.filter({ $0.type == .mlkemWrapped }) + keyAccess where !kasURLs.contains(kao.url) {
+        for kao in keyAccess where !kasURLs.contains(kao.url) {
             kasURLs.append(kao.url)
         }
 
@@ -239,23 +270,16 @@ enum Commands {
             let configuration = await resolveConfiguration(kasURL: kasURL, token: oauthToken)
             let client = try KASRewrapClient(configuration: configuration, oauthToken: oauthToken)
 
-            let entries = client.keyAccessObjects(in: manifest)
-            guard !entries.isEmpty else {
-                continue
-            }
-            let mlkemSplits = Set(client.keyAccessObjects(in: manifest, for: .mlkem1024).map { $0.sid ?? "" })
-            guard let privateKeyPEM, mlkemSplits.isEmpty else {
-                // Stage-1 path: the library generates the ephemeral key of the kind each
-                // object needs, rewraps, and unwraps.
+            guard let privateKeyPEM else {
+                // Stage-1 path: the library generates the ephemeral key of the kind the
+                // objects need, rewraps, and unwraps.
                 try await keyShares.append(contentsOf: client.rewrapAndUnwrapTDFShares(manifest: manifest))
-                manifest.encryptionInformation.keyAccess.removeAll {
-                    $0.type != .mlkemWrapped && mlkemSplits.contains($0.sid ?? "")
-                }
                 continue
             }
 
             // A legacy RSA client key needs the raw wrapped bytes, so run the rewrap
             // here; the EC session unwrap is still preferred when the KAS offers one.
+            let entries = client.keyAccessObjects(in: manifest)
             let ephemeralPrivateKey = P256.KeyAgreement.PrivateKey()
             let result = try await client.rewrapTDF(
                 manifest: manifest,
@@ -288,12 +312,7 @@ enum Commands {
                 keyShares.append(TDFKeyShare(sid: sid, key: share))
             }
         }
-
-        guard !keyShares.isEmpty else {
-            throw DecryptError.missingWrappedKey
-        }
-
-        return try decryptor.decrypt(container: container, keyShares: keyShares)
+        return keyShares
     }
 
     /// Acquire an OAuth access token via client_credentials.
