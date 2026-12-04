@@ -1,5 +1,6 @@
 @preconcurrency import CryptoKit
 @testable import OpenTDFKit
+import SwiftCBOR
 import XCTest
 
 /// ML-KEM-1024 content keys end to end: encrypt, rewrap through a fake KAS built
@@ -163,6 +164,17 @@ final class MLKEMRewrapTests: XCTestCase {
 
     // MARK: - On-device KAS
 
+    func testChainHeaderHashCoversTheDecodedWrappedKey() throws {
+        let kas = try FakeMLKEMKAS()
+        var object = try kas.mlkemObject(SymmetricKey(size: .bits256), sid: nil)
+        object.wrappedKey = Data("abc".utf8).base64EncodedString()
+        XCTAssertEqual(
+            try TDFKAS.chainHeaderHash(object).map { String(format: "%02x", $0) }.joined(),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+        )
+        XCTAssertThrowsError(try TDFKAS.chainHeaderHash(kas.ecObject(SymmetricKey(size: .bits256), sid: nil)))
+    }
+
     /// The whole pending path with an ML-KEM client key: 202, poll, 200, unwrap.
     func testPendingRewrapWithAnMLKEMClientKey() async throws {
         let kas = try FakeMLKEMKAS()
@@ -275,8 +287,24 @@ final class MLKEMRewrapTests: XCTestCase {
         XCTAssertEqual(try TDFCBORDecryptor().decrypt(container: loadedCBOR, symmetricKey: cborKey), plaintext)
     }
 
-    func testTDFCBORWritesTheDraft01EnumValue() {
-        XCTAssertEqual(TDFCBOREnums.keyAccessTypeMLKEMWrapped, 2)
+    /// Key access type 2 on the wire, per TDF-CBOR draft-01.
+    func testTDFCBORWritesTheDraft01EnumValue() throws {
+        let kas = try FakeMLKEMKAS()
+        let data = try TDFCBORBuilder().kasURL(kasURL).kasPublicKey(TDFCrypto.mlkem1024PublicKeyPEM(kas.mlkemKey.publicKey))
+            .kasKid("m1").policy(Self.policy()).encrypt(plaintext: plaintext).container.serializedData()
+        func member(_ map: CBOR?, _ key: Int) -> CBOR? {
+            guard case let .map(members)? = map else { return nil }
+            return members[.unsignedInt(UInt64(key))]
+        }
+        var root = try CBOR.decode([UInt8](data))
+        if case let .tagged(_, inner)? = root {
+            root = inner
+        }
+        let info = member(member(root, TDFCBORKey.manifest.rawValue), TDFCBORManifestKey.encryptionInformation.rawValue)
+        guard case let .array(objects)? = member(info, TDFCBOREncInfoKey.keyAccess.rawValue) else {
+            return XCTFail("no keyAccess array")
+        }
+        XCTAssertEqual(member(objects.first, TDFCBORKeyAccessKey.type.rawValue), .unsignedInt(2))
     }
 
     func testInlineBuildersRefuseAMissingKidAndMLKEM768() throws {

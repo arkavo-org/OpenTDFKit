@@ -8,10 +8,10 @@ This guide covers breaking changes across all OpenTDFKit versions.
 
 - **Minimum OS is now macOS 26, iOS 26, tvOS 26, watchOS 26 and visionOS 26**, for CryptoKit's ML-KEM-1024.
 - `TDFKasInfo(keyType: .mlkem1024)` writes an `mlkem-wrapped` key access object; it needs a `kid` and AES-256. `KASRewrapClient.fetchKasMLKEM1024PublicKey()` gets the KAS's key. The default is still `.rsa`.
-- `TDFJSONBuilder` and `TDFCBORBuilder` write `mlkem-wrapped` when given an ML-KEM-1024 KAS key, with a `kid`; an EC key behaves as before.
+- `TDFJSONBuilder` and `TDFCBORBuilder` write `mlkem-wrapped` when given an ML-KEM-1024 KAS key, with a `kid`; an EC key behaves as before. In these containers the IV is only in `method.iv` (the opentdf-rs layout), not also in front of the payload; the decryptors read both layouts.
 - `rewrapAndUnwrapTDF`, `rewrapAndUnwrapTDFShares` and `rewrapAndUnwrapTDFs` pick the session key from the key access objects. A mix of ML-KEM and other objects makes two requests. An `mlkem-wrapped` object is never sent with a P-256 key, and neither is another copy of its share at the same KAS. In a mixed bulk call, if one request fails as a whole, only its TDFs fail (new `BulkRewrapFailure.requestFailed`).
 - `rewrapTDF`, `prepareRewrap`, `rewrap` and `RewrapAnswer.share` have forms that take an `MLKEM1024.PrivateKey`. They sign with the client's init `signingKey`.
-- On-device KAS: `TDFKAS.rewrap`, `unwrap` and `publicKeyFingerprint` have ML-KEM-1024 forms, and `TDFKAS.mlkemRewrapResponseBody(responses:)` builds the answer.
+- On-device KAS: `TDFKAS.rewrap`, `unwrap` and `publicKeyFingerprint` have ML-KEM-1024 forms, and `TDFKAS.mlkemRewrapResponseBody(responses:)` builds the answer. `TDFKAS.chainHeaderHash(_:)` gives the `chain_header_hash` that arks's chain validation expects for an `mlkem-wrapped` object; OpenTDFKit does not send the chain fields itself.
 - `OpenTDFKitCLI`: `XT_WITH_MLKEM=true` makes `tdf` encrypt write `mlkem-wrapped`.
 
 ### Migration Steps

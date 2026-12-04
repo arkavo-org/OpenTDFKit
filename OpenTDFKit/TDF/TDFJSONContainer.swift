@@ -122,11 +122,9 @@ public struct TDFJSONBuilder: Sendable {
             symmetricKey: symmetricKey,
         )
 
-        // Combine IV + ciphertext + tag for the payload
-        var payloadData = Data(capacity: iv.count + ciphertext.count + tag.count)
-        payloadData.append(iv)
-        payloadData.append(ciphertext)
-        payloadData.append(tag)
+        let payloadData = TDFCrypto.inlinePayload(
+            iv: iv, ciphertext: ciphertext, tag: tag, kasPublicKeyPEM: kasPublicKeyPEM,
+        )
 
         // OpenTDF GMAC = AES-GCM tag (last 16 bytes of encrypted segment)
         let segmentSignature = try TDFCrypto.segmentSignatureGMAC(encryptedSegment: payloadData)
@@ -287,9 +285,12 @@ public struct TDFJSONDecryptor: Sendable {
         {
             throw TDFJSONError.decryptionFailed("Payload length mismatch")
         }
+        let (encryptionInformation, payload) = TDFCrypto.normalizedInlinePayload(
+            container.payloadData, encryptionInformation: container.encryptionInformation,
+        )
         return try TDFDecryptor().decryptEncryptionInfo(
-            container.encryptionInformation,
-            payload: container.payloadData,
+            encryptionInformation,
+            payload: payload,
             symmetricKey: symmetricKey,
         )
     }

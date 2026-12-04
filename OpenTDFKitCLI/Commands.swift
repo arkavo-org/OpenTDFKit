@@ -222,9 +222,12 @@ enum Commands {
         // Shares tagged with their split ID; combined per OpenTDF split semantics
         // (same sid = alternatives, distinct sids XORed).
         var keyShares: [TDFKeyShare] = []
-        let keyAccess = container.manifest.encryptionInformation.keyAccess
+        // KASes with an ML-KEM share come first: once a split is rewrapped through
+        // ML-KEM, a classical copy of it at another KAS is not requested.
+        var manifest = container.manifest
+        let keyAccess = manifest.encryptionInformation.keyAccess
         var kasURLs: [String] = []
-        for kao in keyAccess where !kasURLs.contains(kao.url) {
+        for kao in keyAccess.filter({ $0.type == .mlkemWrapped }) + keyAccess where !kasURLs.contains(kao.url) {
             kasURLs.append(kao.url)
         }
 
@@ -236,11 +239,18 @@ enum Commands {
             let configuration = await resolveConfiguration(kasURL: kasURL, token: oauthToken)
             let client = try KASRewrapClient(configuration: configuration, oauthToken: oauthToken)
 
-            let entries = client.keyAccessObjects(in: container.manifest)
-            guard let privateKeyPEM, !entries.contains(where: { $0.type == .mlkemWrapped }) else {
+            let entries = client.keyAccessObjects(in: manifest)
+            guard !entries.isEmpty else {
+                continue
+            }
+            let mlkemSplits = Set(client.keyAccessObjects(in: manifest, for: .mlkem1024).map { $0.sid ?? "" })
+            guard let privateKeyPEM, mlkemSplits.isEmpty else {
                 // Stage-1 path: the library generates the ephemeral key of the kind each
                 // object needs, rewraps, and unwraps.
-                try await keyShares.append(contentsOf: client.rewrapAndUnwrapTDFShares(manifest: container.manifest))
+                try await keyShares.append(contentsOf: client.rewrapAndUnwrapTDFShares(manifest: manifest))
+                manifest.encryptionInformation.keyAccess.removeAll {
+                    $0.type != .mlkemWrapped && mlkemSplits.contains($0.sid ?? "")
+                }
                 continue
             }
 
@@ -248,7 +258,7 @@ enum Commands {
             // here; the EC session unwrap is still preferred when the KAS offers one.
             let ephemeralPrivateKey = P256.KeyAgreement.PrivateKey()
             let result = try await client.rewrapTDF(
-                manifest: container.manifest,
+                manifest: manifest,
                 clientPrivateKey: ephemeralPrivateKey,
             )
             let sessionKey = try result.sessionPublicKeyPEM.flatMap { pem in

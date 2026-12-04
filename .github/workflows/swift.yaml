@@ -211,9 +211,8 @@ jobs:
           OPENTDFKIT_INTEROP_OUT: ${{ runner.temp }}/swift-interop.json
         run: go run . verify "$OPENTDFKIT_INTEROP_OUT"
 
-  # TDF `mlkem-wrapped` interop with opentdf-rs, no platform needed: a KAS built
-  # on its published crates opens what Swift wrote and rewraps it to a Swift
-  # client key.
+  # TDF `mlkem-wrapped` interop with the published opentdf-rs crates, both ways,
+  # no platform needed.
   interop-mlkem:
     runs-on: macos-latest
     permissions:
@@ -237,10 +236,10 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-swift-
 
-      - name: Build the opentdf-rs KAS
+      - name: Build the opentdf-rs harness
         run: cargo build --locked --manifest-path scripts/interop/mlkem/Cargo.toml
 
-      - name: Encrypt, rewrap with opentdf-rs, decrypt
+      - name: Exchange containers and rewraps with opentdf-rs
         env:
           OPENTDFKIT_MLKEM_INTEROP_BIN: ${{ github.workspace }}/scripts/interop/mlkem/target/debug/mlkem-interop
         run: |

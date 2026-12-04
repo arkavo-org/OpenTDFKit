@@ -143,8 +143,8 @@ public extension KASRewrapClient {
     /// - Throws: `BulkRewrapError` when the request is over a limit, or when
     ///   the call fails as a whole (HTTP error, access check unavailable,
     ///   unreadable response), so the caller can retry rather than read it as
-    ///   denials; errors from the transport (including cancellation)
-    ///   propagate unchanged.
+    ///   denials; errors from the transport propagate unchanged. With two
+    ///   requests, that is only when both fail or the task is cancelled.
     func rewrapAndUnwrapTDFs(
         _ manifests: [TDFManifest],
         options: BulkRewrapOptions = BulkRewrapOptions(),

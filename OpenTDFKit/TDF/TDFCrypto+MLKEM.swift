@@ -95,6 +95,36 @@ extension TDFCrypto {
         MLKEMEncoding.publicKeyDER(fromPEM: pem)?.prefix(24).range(of: MLKEMEncoding.algorithmOIDPrefix) != nil
     }
 
+    /// The payload bytes of a TDF-JSON or TDF-CBOR container. With an ML-KEM KAS
+    /// key they are `ciphertext ‖ tag`, the IV being in `method.iv` only (the draft
+    /// and opentdf-rs). The legacy EC containers keep the IV in front, where
+    /// released OpenTDFKit readers expect it.
+    static func inlinePayload(iv: Data, ciphertext: Data, tag: Data, kasPublicKeyPEM: String) -> Data {
+        (namesMLKEM(pem: kasPublicKeyPEM) ? Data() : iv) + ciphertext + tag
+    }
+
+    /// A TDF-JSON or TDF-CBOR payload in either layout `inlinePayload` writes, as
+    /// `IV ‖ ciphertext ‖ tag` with matching segment sizes. Anything else is
+    /// returned unchanged, to be refused by the decryptor.
+    static func normalizedInlinePayload(
+        _ payload: Data,
+        encryptionInformation: TDFEncryptionInformation,
+    ) -> (TDFEncryptionInformation, Data) {
+        // One segment only: a second one would reuse the IV.
+        guard let integrity = encryptionInformation.integrityInformation,
+              integrity.segments.count == 1,
+              integrity.segmentHashAlg.uppercased() == "GMAC",
+              Int64(payload.count) - 16 == integrity.segments[0].segmentSize,
+              let iv = Data(base64Encoded: encryptionInformation.method.iv)?.prefix(12),
+              iv.count == 12
+        else {
+            return (encryptionInformation, payload)
+        }
+        var information = encryptionInformation
+        information.integrityInformation?.segments[0].encryptedSegmentSize = Int64(payload.count + iv.count)
+        return (information, iv + payload)
+    }
+
     /// The key access object of a TDF-JSON or TDF-CBOR container. The KAS key
     /// picks the wrap, as in opentdf-rs: ML-KEM-1024 gives `mlkem-wrapped`, EC
     /// P-256 the legacy draft-00 EC wrap.
