@@ -2,13 +2,13 @@
 
 This guide covers breaking changes across all OpenTDFKit versions.
 
-## v6.0.0 - ML-KEM-1024 content keys and OS 26 (unreleased)
+## v6.0.0 - ML-KEM-1024 content keys and OS 26
 
 **What changed:** OpenTDFKit can wrap content keys to a KAS's ML-KEM-1024 key (`mlkem:1024`, CNSA 2.0) and rewrap them with an ML-KEM-1024 session key, in the opentdf-platform and opentdf-rs `mlkem-wrapped` format. There is no hybrid mode, and NanoTDF is unchanged.
 
 - **Minimum OS is now macOS 26, iOS 26, tvOS 26, watchOS 26 and visionOS 26**, for CryptoKit's ML-KEM-1024.
 - **New TDFs use ML-KEM-1024.** `TDFKasInfo` defaults to `keyType: .mlkem1024` (it was `.rsa`) and writes an `mlkem-wrapped` key access object, which needs a `kid` and AES-256. `KASRewrapClient.fetchKasMLKEM1024PublicKey()` gets the KAS's key.
-- `TDFJSONBuilder.kasPublicKey` and `TDFCBORBuilder.kasPublicKey` take an ML-KEM-1024 key, with `kasKid`. In these containers the IV is only in `method.iv` (the opentdf-rs layout), not also in front of the payload; the decryptors read both layouts.
+- `TDFJSONBuilder.kasPublicKey` and `TDFCBORBuilder.kasPublicKey` take an ML-KEM-1024 key, with `kasKid`. In these containers the IV is only in `method.iv` (the opentdf-rs layout), not also in front of the payload; the decryptors read both layouts. TDF-JSON and TDF-CBOR files from opentdf-rs need opentdf-rs 0.25.0 or later, because earlier versions wrote a 24-byte `method.iv`.
 - `rewrapAndUnwrapTDF`, `rewrapAndUnwrapTDFShares` and `rewrapAndUnwrapTDFs` pick the session key from the key access objects. A mix of ML-KEM and other objects makes two requests. An `mlkem-wrapped` object is never sent with a P-256 key, and neither is another copy of its share at the same KAS. In a mixed bulk call, if one request fails as a whole, only its TDFs fail, with the new outcome `BulkRewrapOutcome.requestFailed(error)`. The call throws if both fail with the same error; if their errors differ, every TDF gets `.requestFailed` with its own.
 - `rewrapTDF`, `prepareRewrap`, `rewrap` and `RewrapAnswer.share` have forms that take an `MLKEM1024.PrivateKey`. They sign with the client's init `signingKey`.
 - On-device KAS: `TDFKAS.rewrap`, `unwrap` and `publicKeyFingerprint` have ML-KEM-1024 forms, and `TDFKAS.mlkemRewrapResponseBody(responses:)` builds the answer.

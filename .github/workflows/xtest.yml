@@ -1,6 +1,6 @@
 # Community cross-test: OpenTDFKit (this repo) ↔ go peer via opentdf-tests.
 #
-# Pulls arkavo-org/opentdf-tests (pinned until the Swift format fix lands).
+# Pulls arkavo-org/opentdf-tests (its main branch by default).
 # Runs native macOS platform deps (Postgres + Keycloak + platform) and pytest
 # for swift × go Base TDF, RSA-wrapped (`tdf`) and EC-wrapped (`tdf-ecwrap`, a
 # platform KAS rewrapping OpenTDFKit's `ec-wrapped` key access objects).
@@ -40,9 +40,7 @@ on:
       tests-ref:
         required: false
         type: string
-        # TODO: restore latest once arkavo-org/opentdf-tests#18 (the ML-KEM test)
-        # is merged.
-        default: 57abe8d44cf60902e0a7258c316e90244e2a42fd
+        default: latest
         description: >-
           arkavo-org/opentdf-tests ref: 'latest' (tracks main
           branch tip), branch, tag, or SHA.
@@ -92,8 +90,7 @@ jobs:
       fork-ref: ${{ steps.resolve.outputs.fork-ref }}
       fork-channel: ${{ steps.resolve.outputs.fork-channel }}
     env:
-      # Pinned until arkavo-org/opentdf-tests#18 is merged.
-      TESTS_REF_IN: ${{ inputs.tests-ref || '57abe8d44cf60902e0a7258c316e90244e2a42fd' }}
+      TESTS_REF_IN: ${{ inputs.tests-ref || 'latest' }}
       # OpenTDFKit writes spec-form policy bindings, which KAS versions before
       # opentdf/platform#4223 reject (arkavo-org/OpenTDFKit#56); the ML-KEM test
       # needs #3814. Both are in service/v0.31.0.

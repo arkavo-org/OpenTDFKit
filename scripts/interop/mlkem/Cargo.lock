@@ -1063,8 +1063,9 @@ checksum = "c08d65885ee38876c4f86fa503fb49d7b507c2b62552df7c70b2fce627e06381"
 
 [[package]]
 name = "opentdf"
-version = "0.24.0"
-source = "git+https://github.com/arkavo-org/opentdf-rs?rev=09f4a8be0e0c3e29516da62ef80301f143d6e07a#09f4a8be0e0c3e29516da62ef80301f143d6e07a"
+version = "0.25.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a661b4fb014d087124d4bd66852d84ef894961f5fe5ba89d23375d950dba4d8b"
 dependencies = [
  "aes-gcm",
  "aws-lc-rs",
@@ -1093,8 +1094,9 @@ dependencies = [
 
 [[package]]
 name = "opentdf-crypto"
-version = "0.24.0"
-source = "git+https://github.com/arkavo-org/opentdf-rs?rev=09f4a8be0e0c3e29516da62ef80301f143d6e07a#09f4a8be0e0c3e29516da62ef80301f143d6e07a"
+version = "0.25.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "39985306e9b83c2098d39b4345801c273443fcb1466abacb8832cd59424603d4"
 dependencies = [
  "aes",
  "aes-gcm",
@@ -1122,8 +1124,9 @@ dependencies = [
 
 [[package]]
 name = "opentdf-kas"
-version = "0.24.0"
-source = "git+https://github.com/arkavo-org/opentdf-rs?rev=09f4a8be0e0c3e29516da62ef80301f143d6e07a#09f4a8be0e0c3e29516da62ef80301f143d6e07a"
+version = "0.25.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ea25d1b7fe0c304287962de602a7a34a56284162e09d5232273d566791ee07d5"
 dependencies = [
  "aes-gcm",
  "base64 0.22.1",
@@ -1143,8 +1146,9 @@ dependencies = [
 
 [[package]]
 name = "opentdf-protocol"
-version = "0.24.0"
-source = "git+https://github.com/arkavo-org/opentdf-rs?rev=09f4a8be0e0c3e29516da62ef80301f143d6e07a#09f4a8be0e0c3e29516da62ef80301f143d6e07a"
+version = "0.25.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "176b91ec38b5aa62e5ac938734c42266ef12b81a7c0281f6ede0e18bce0d5f9b"
 dependencies = [
  "base64 0.22.1",
  "serde",
