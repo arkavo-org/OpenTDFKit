@@ -1,4 +1,4 @@
-@preconcurrency import CryptoKit
+import CryptoKit
 @testable import OpenTDFKit
 import XCTest
 
@@ -370,6 +370,8 @@ final class KASBulkRewrapTests: XCTestCase {
             return "denied"
         case let .failed(reason):
             return "failed:\(reason)"
+        case let .requestFailed(error):
+            return "requestFailed:\(error)"
         }
     }
 

@@ -1,4 +1,4 @@
-@preconcurrency import CryptoKit
+import CryptoKit
 import Foundation
 
 // MARK: - Build a Rewrap response (KAS side)
@@ -60,8 +60,17 @@ public extension TDFKAS {
         sessionPublicKey: P256.KeyAgreement.PublicKey?,
         responses: [PolicyResponse],
     ) throws -> Data {
+        try responseBody(sessionPublicKeyPEM: sessionPublicKey?.pemRepresentation, responses: responses)
+    }
+
+    /// `sessionPublicKeyPEM` is `nil` when there is no session key to open a
+    /// permit with, and empty when none is needed (an ML-KEM client).
+    internal static func responseBody(
+        sessionPublicKeyPEM: String?,
+        responses: [PolicyResponse],
+    ) throws -> Data {
         let wire = try WireResponse(
-            sessionPublicKey: sessionPublicKey?.pemRepresentation,
+            sessionPublicKey: sessionPublicKeyPEM,
             responses: responses.map { response in
                 try WireResponse.Policy(
                     policyId: response.policyId,
@@ -69,7 +78,7 @@ public extension TDFKAS {
                         switch (result.status, result.kasWrappedKey) {
                         case (.permit, nil):
                             throw TDFKASError.invalidResult("permit without kasWrappedKey")
-                        case (.permit, .some) where sessionPublicKey == nil:
+                        case (.permit, .some) where sessionPublicKeyPEM == nil:
                             throw TDFKASError.invalidResult("permit without sessionPublicKey")
                         case (.fail, .some):
                             throw TDFKASError.invalidResult("fail with kasWrappedKey")

@@ -302,6 +302,7 @@ final class StreamingBenchmarkTests: XCTestCase {
         let kasInfo = TDFKasInfo(
             url: kasURL,
             publicKeyPEM: publicKeyPEM,
+            keyType: .rsa,
         )
 
         let policyJSON = """

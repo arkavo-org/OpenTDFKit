@@ -1,4 +1,4 @@
-@preconcurrency import CryptoKit
+import CryptoKit
 import Foundation
 @testable import OpenTDFKit
 import XCTest
@@ -82,7 +82,7 @@ final class KASRewrapMatchingTests: XCTestCase {
 
     static func manifest(kaoURLs: [String]) throws -> TDFManifest {
         let rsaPEM = try TDFSegmentedPayloadTests.makeRSAPublicKeyPEM()
-        let kas = try TDFKasInfo(url: XCTUnwrap(URL(string: "https://kas.example.com")), publicKeyPEM: rsaPEM)
+        let kas = try TDFKasInfo(url: XCTUnwrap(URL(string: "https://kas.example.com")), publicKeyPEM: rsaPEM, keyType: .rsa)
         let policy = try TDFPolicy(json: Data(#"{"uuid":"u","body":{"dataAttributes":[],"dissem":["a@b.c"]}}"#.utf8))
         var manifest = try TDFEncryptor().encrypt(
             plaintext: Data("x".utf8),

@@ -338,7 +338,7 @@ final class StreamingTDFCryptoTests: XCTestCase {
         // but payload decryption must fall through to the second KAO).
         let validResult = try TDFJSONBuilder()
             .kasURL(kasURL)
-            .kasPublicKey(kasKey.publicKey.pemRepresentation)
+            .kasECPublicKey(kasKey.publicKey.pemRepresentation)
             .policy(policy)
             .encrypt(plaintext: plaintext)
 

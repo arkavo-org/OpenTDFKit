@@ -57,10 +57,11 @@ public enum TDFCBOREnums {
     public static let encryptionTypeSplit: UInt64 = 0
     public static let encryptionTypeRemote: UInt64 = 1
 
-    // Key access type: 0=wrapped, 1=remote, 2=remoteWrapped, 3=ecWrapped
+    // Key access type: 0=wrapped, 1=remote, 2=mlkem-wrapped (TDF-CBOR draft-01).
+    // 3=ecWrapped is OpenTDFKit's own value for its legacy EC wrap, not in the draft.
     public static let keyAccessTypeWrapped: UInt64 = 0
     public static let keyAccessTypeRemote: UInt64 = 1
-    public static let keyAccessTypeRemoteWrapped: UInt64 = 2
+    public static let keyAccessTypeMLKEMWrapped: UInt64 = 2
     public static let keyAccessTypeEcWrapped: UInt64 = 3
 
     /// Key protocol: 0=kas
@@ -421,9 +422,9 @@ extension TDFCBOREnvelope {
         switch ka.type {
         case .wrapped: kaTypeEnum = TDFCBOREnums.keyAccessTypeWrapped
         case .remote: kaTypeEnum = TDFCBOREnums.keyAccessTypeRemote
-        case .remoteWrapped: kaTypeEnum = TDFCBOREnums.keyAccessTypeRemoteWrapped
+        case .mlkemWrapped: kaTypeEnum = TDFCBOREnums.keyAccessTypeMLKEMWrapped
         case .ecWrapped: kaTypeEnum = TDFCBOREnums.keyAccessTypeEcWrapped
-        case .hybridWrapped, .mlkemWrapped:
+        case .remoteWrapped, .hybridWrapped:
             throw TDFCBORError.cborEncodingFailed("Key access type \(ka.type.rawValue) has no TDF-CBOR encoding")
         }
 
@@ -1085,7 +1086,7 @@ extension TDFCBOREnvelope {
         switch typeEnum {
         case TDFCBOREnums.keyAccessTypeWrapped: accessType = .wrapped
         case TDFCBOREnums.keyAccessTypeRemote: accessType = .remote
-        case TDFCBOREnums.keyAccessTypeRemoteWrapped: accessType = .remoteWrapped
+        case TDFCBOREnums.keyAccessTypeMLKEMWrapped: accessType = .mlkemWrapped
         case TDFCBOREnums.keyAccessTypeEcWrapped: accessType = .ecWrapped
         default:
             throw TDFCBORError.cborDecodingFailed("Unsupported keyAccess type enum: \(typeEnum)")

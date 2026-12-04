@@ -1,4 +1,4 @@
-@preconcurrency import CryptoKit
+import CryptoKit
 import Foundation
 
 // MARK: - Rewrap at a KAS that may answer later
@@ -50,24 +50,41 @@ public extension KASRewrapClient {
 
     /// Builds and signs a Rewrap request for this KAS's key access objects in
     /// `manifest`, without sending it. The policy is sent as the manifest's
-    /// `encryptionInformation.policy` string, unchanged.
+    /// `encryptionInformation.policy` string, unchanged. Sends
+    /// `keyAccessObjects(in:for: .p256)`; `mlkem-wrapped` objects need the
+    /// ML-KEM-1024 form.
     /// - Parameters:
     ///   - manifest: The TDF's manifest.
     ///   - clientPrivateKey: The key the KAS rewraps to; its public key is sent.
     ///   - options: The token's `exp` and an optional extension member.
     /// - Throws: `KASRewrapError.invalidTDFRequest` when no key access object is
-    ///   this KAS's, `.invalidRewrapOptions` for a past `exp` or a bad extension.
+    ///   this KAS's, `.mlkemSessionKeyRequired` when all of them need the
+    ///   ML-KEM-1024 form, `.invalidRewrapOptions` for a past `exp` or a bad
+    ///   extension.
     func prepareRewrap(
         manifest: TDFManifest,
         clientPrivateKey: P256.KeyAgreement.PrivateKey,
         options: RewrapOptions = .init(),
     ) throws -> PreparedRewrap {
-        let entries = keyAccessObjects(in: manifest)
+        try prepareRewrap(
+            manifest: manifest,
+            entries: classicalKeyAccessObjects(in: manifest),
+            clientPublicKeyPEM: clientPrivateKey.publicKey.pemRepresentation,
+            options: options,
+        )
+    }
+
+    internal func prepareRewrap(
+        manifest: TDFManifest,
+        entries: [TDFKeyAccessObject],
+        clientPublicKeyPEM: String,
+        options: RewrapOptions,
+    ) throws -> PreparedRewrap {
         guard !entries.isEmpty else {
             throw KASRewrapError.invalidTDFRequest("No key access entries for this KAS")
         }
         let unsigned = try StandardUnsignedRewrapRequest(
-            clientPublicKey: clientPrivateKey.publicKey.pemRepresentation,
+            clientPublicKey: clientPublicKeyPEM,
             requests: [standardPolicyRequest(manifest: manifest, keyAccessEntries: entries)],
         )
         var requestBody = try JSONEncoder().encode(unsigned)
@@ -181,12 +198,7 @@ public extension KASRewrapClient {
             for result: KeyAccessResult,
             clientPrivateKey: P256.KeyAgreement.PrivateKey,
         ) throws -> TDFKeyShare {
-            guard result.status == "permit" else {
-                throw KASRewrapError.accessDenied(result.error ?? "status=\(result.status)")
-            }
-            guard let wrappedKey = result.kasWrappedKey else {
-                throw KASRewrapError.missingWrappedKey
-            }
+            let wrappedKey = try permittedKey(result)
             guard let sessionPublicKey else {
                 throw KASRewrapError.missingSessionKey
             }
@@ -196,6 +208,17 @@ public extension KASRewrapClient {
                 receiverPrivateKey: clientPrivateKey,
             )
             return TDFKeyShare(sid: result.sid, key: key)
+        }
+
+        /// The wrapped key of a permitted result.
+        func permittedKey(_ result: KeyAccessResult) throws -> Data {
+            guard result.status == "permit" else {
+                throw KASRewrapError.accessDenied(result.error ?? "status=\(result.status)")
+            }
+            guard let wrappedKey = result.kasWrappedKey else {
+                throw KASRewrapError.missingWrappedKey
+            }
+            return wrappedKey
         }
     }
 
@@ -293,6 +316,16 @@ public extension KASRewrapClient {
         deadline: Date? = nil,
     ) async throws -> RewrapOutcome {
         let prepared = try prepareRewrap(manifest: manifest, clientPrivateKey: clientPrivateKey, options: options)
+        return try await rewrap(prepared, deadline: deadline) { answer, result in
+            try answer.share(for: result, clientPrivateKey: clientPrivateKey)
+        }
+    }
+
+    internal func rewrap(
+        _ prepared: PreparedRewrap,
+        deadline: Date?,
+        share: (RewrapAnswer, RewrapAnswer.KeyAccessResult) throws -> TDFKeyShare,
+    ) async throws -> RewrapOutcome {
         let answer: RewrapAnswer
         switch try await submitRewrap(prepared) {
         case let .answered(immediate):
@@ -307,9 +340,7 @@ public extension KASRewrapClient {
                 return deadline == nil ? .expired : .deadlineReached(handle)
             }
         }
-        let shares = try answer.results.filter { $0.status == "permit" }.map {
-            try answer.share(for: $0, clientPrivateKey: clientPrivateKey)
-        }
+        let shares = try answer.results.filter { $0.status == "permit" }.map { try share(answer, $0) }
         return .answered(answer, shares: shares)
     }
 

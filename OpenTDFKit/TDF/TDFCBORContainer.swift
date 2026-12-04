@@ -48,6 +48,7 @@ public struct TDFCBORContainer: TrustedDataContainer, Sendable {
 public struct TDFCBORBuilder: Sendable {
     private var kasURL: URL?
     private var kasPublicKeyPEM: String?
+    private var kasKeyIsEC = false
     private var kasKid: String?
     private var mimeType: String?
     private var includeCreated: Bool = true
@@ -65,10 +66,21 @@ public struct TDFCBORBuilder: Sendable {
         return copy
     }
 
-    /// Set the KAS public key PEM
+    /// Set the KAS's ML-KEM-1024 public key PEM, which gives an `mlkem-wrapped` key
+    /// access object and needs `kasKid`. Any other key is refused.
     public func kasPublicKey(_ pem: String) -> TDFCBORBuilder {
         var copy = self
         copy.kasPublicKeyPEM = pem
+        copy.kasKeyIsEC = false
+        return copy
+    }
+
+    /// Set an EC P-256 KAS public key PEM instead, for a KAS with no ML-KEM key. This
+    /// gives the legacy EC wrap, which is not quantum-safe.
+    public func kasECPublicKey(_ pem: String) -> TDFCBORBuilder {
+        var copy = self
+        copy.kasPublicKeyPEM = pem
+        copy.kasKeyIsEC = true
         return copy
     }
 
@@ -121,22 +133,8 @@ public struct TDFCBORBuilder: Sendable {
             symmetricKey: symmetricKey,
         )
 
-        // Combine IV + ciphertext + tag for the payload (as raw bytes)
-        var payloadData = Data(capacity: iv.count + ciphertext.count + tag.count)
-        payloadData.append(iv)
-        payloadData.append(ciphertext)
-        payloadData.append(tag)
-
-        // Wrap the symmetric key using EC (ECDH + HKDF + AES-GCM)
-        let ecWrapped = try TDFCrypto.wrapSymmetricKeyWithEC(
-            publicKeyPEM: kasPublicKeyPEM,
-            symmetricKey: symmetricKey,
-        )
-
-        // Create policy binding
-        let policyBinding = TDFCrypto.policyBinding(
-            policy: policy.json,
-            symmetricKey: symmetricKey,
+        let payloadData = TDFCrypto.inlinePayload(
+            iv: iv, ciphertext: ciphertext, tag: tag, kasKeyIsEC: kasKeyIsEC,
         )
 
         // OpenTDF GMAC = AES-GCM tag (last 16 bytes of encrypted segment)
@@ -146,18 +144,14 @@ public struct TDFCBORBuilder: Sendable {
             symmetricKey: symmetricKey,
         )
 
-        // Create key access object with EC ephemeral public key
-        let keyAccessObject = TDFKeyAccessObject(
-            type: .ecWrapped,
-            url: kasURL.absoluteString,
-            protocolValue: .kas,
-            wrappedKey: ecWrapped.wrappedKey,
-            policyBinding: policyBinding,
-            encryptedMetadata: nil,
+        // Wrap the symmetric key to the KAS and bind the policy
+        let keyAccessObject = try TDFCrypto.inlineContainerKeyAccessObject(
+            kasURL: kasURL,
+            kasPublicKeyPEM: kasPublicKeyPEM,
+            kasKeyIsEC: kasKeyIsEC,
             kid: kasKid,
-            sid: nil,
-            schemaVersion: "1.0",
-            ephemeralPublicKey: ecWrapped.ephemeralPublicKey,
+            policy: policy,
+            symmetricKey: symmetricKey,
         )
 
         // Create integrity information
@@ -290,9 +284,12 @@ public struct TDFCBORDecryptor: Sendable {
         guard container.envelope.payload.isEncrypted else {
             throw TDFCBORError.decryptionFailed("Payload is marked as unencrypted")
         }
+        let (encryptionInformation, payload) = TDFCrypto.normalizedInlinePayload(
+            container.payloadData, encryptionInformation: container.encryptionInformation,
+        )
         return try TDFDecryptor().decryptEncryptionInfo(
-            container.encryptionInformation,
-            payload: container.payloadData,
+            encryptionInformation,
+            payload: payload,
             symmetricKey: symmetricKey,
         )
     }

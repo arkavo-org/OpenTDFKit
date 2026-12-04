@@ -1,4 +1,4 @@
-@preconcurrency import CryptoKit
+import CryptoKit
 import Foundation
 @testable import OpenTDFKit
 import Security
@@ -122,12 +122,69 @@ final class TDFKASEncryptorTests: XCTestCase {
         }
     }
 
-    /// The default key type is RSA and writes today's `wrapped` key access object.
+    /// New TDFs are ML-KEM-1024 unless the caller names another kind of key.
+    func testDefaultKeyTypeIsMLKEM1024() throws {
+        let url = try XCTUnwrap(URL(string: "https://kas.example.com"))
+        let pem = try TDFCrypto.mlkem1024PublicKeyPEM(MLKEM1024.PrivateKey().publicKey)
+        let result = try TDFEncryptor().encrypt(
+            plaintext: Data("x".utf8),
+            configuration: Self.configuration(TDFKasInfo(url: url, publicKeyPEM: pem, kid: "m1")),
+        )
+        XCTAssertEqual(result.container.manifest.encryptionInformation.keyAccess.map(\.type), [.mlkemWrapped])
+    }
+
+    /// The segmented and file entry points write ML-KEM TDFs that open.
+    func testEveryEntryPointWritesMLKEM1024() throws {
+        let kasKey = try MLKEM1024.PrivateKey()
+        let configuration = try Self.configuration(TDFKasInfo(
+            url: XCTUnwrap(URL(string: "https://kas.example.com")),
+            publicKeyPEM: TDFCrypto.mlkem1024PublicKeyPEM(kasKey.publicKey), kid: "m1",
+        ))
+        let plaintext = Self.plaintext(count: 5000)
+        let encryptor = TDFEncryptor()
+        var containers = try [encryptor.encrypt(plaintext: plaintext, configuration: configuration, segmentSize: 1024).container]
+        for write in [
+            { _ = try encryptor.encryptFile(inputURL: $0, outputURL: $1, configuration: configuration) },
+            { _ = try encryptor.encryptFileStreaming(inputURL: $0, outputURL: $1, configuration: configuration, segmentSize: 1024) },
+            { _ = try encryptor.encryptFileMultiSegment(
+                inputURL: $0, outputURL: $1, configuration: configuration, segmentSizes: [1024, 3976],
+            ) },
+        ] as [(URL, URL) throws -> Void] {
+            let (input, output) = try writeInput(plaintext)
+            try write(input, output)
+            try containers.append(TDFLoader().load(from: output))
+        }
+        for container in containers {
+            let information = container.manifest.encryptionInformation
+            // `method.iv` is the first segment's 12-byte IV (opentdf/spec method.md).
+            let iv = try XCTUnwrap(Data(base64Encoded: information.method.iv))
+            XCTAssertEqual(iv.count, 12)
+            XCTAssertEqual(iv, try container.payloadData().prefix(12))
+            let kao = try XCTUnwrap(information.keyAccess.first)
+            XCTAssertEqual(kao.type, .mlkemWrapped)
+            let dek = try TDFKAS.unwrap(wrappedKey: XCTUnwrap(Data(base64Encoded: kao.wrappedKey)), receiverPrivateKey: kasKey)
+            XCTAssertEqual(try TDFDecryptor().decrypt(container: container, symmetricKey: dek), plaintext)
+        }
+    }
+
+    /// What a 5.x caller that relied on the RSA default gets, with or without a `kid`.
+    func testClassicalKeyWithoutItsKeyTypeIsRefused() throws {
+        let url = try XCTUnwrap(URL(string: "https://kas.example.com"))
+        let rsa = try TDFSegmentedPayloadTests.makeRSAPublicKeyPEM()
+        for kid in ["r1", nil] {
+            try assertEveryEntryPointRefuses(Self.configuration(TDFKasInfo(url: url, publicKeyPEM: rsa, kid: kid))) {
+                guard case TDFCryptoError.invalidMLKEMPublicKey = $0 else {
+                    return XCTFail("\($0)")
+                }
+            }
+        }
+    }
+
+    /// `.rsa` writes the same `wrapped` key access object as before.
     func testRSAKasOutputIsUnchanged() throws {
         let url = try XCTUnwrap(URL(string: "https://kas.example.com"))
         let (publicKeyPEM, privateKey) = try TDFSegmentedPayloadTests.makeRSAKeyPair()
-        let kas = TDFKasInfo(url: url, publicKeyPEM: publicKeyPEM, kid: "r1")
-        XCTAssertEqual(kas.keyType, .rsa)
+        let kas = TDFKasInfo(url: url, publicKeyPEM: publicKeyPEM, kid: "r1", keyType: .rsa)
         let result = try TDFEncryptor().encrypt(plaintext: Data("x".utf8), configuration: Self.configuration(kas))
         let encryption = result.container.manifest.encryptionInformation
         let kao = try XCTUnwrap(encryption.keyAccess.first)
@@ -268,12 +325,13 @@ final class TDFKASEncryptorTests: XCTestCase {
         return try TDFDecryptor().decrypt(container: container, symmetricKey: dek)
     }
 
-    /// `.ecP256` with an RSA PEM, and `.rsa` with an EC PEM.
+    /// `.ecP256` and the ML-KEM default with an RSA PEM, and `.rsa` with an EC PEM.
     static func mismatchedKasInfos() throws -> [TDFKasInfo] {
         let url = try XCTUnwrap(URL(string: "https://kas.example.com"))
         return try [
             TDFKasInfo(url: url, publicKeyPEM: TDFSegmentedPayloadTests.makeRSAPublicKeyPEM(), kid: "e1", keyType: .ecP256),
-            TDFKasInfo(url: url, publicKeyPEM: P256.KeyAgreement.PrivateKey().publicKey.pemRepresentation, kid: "r1"),
+            TDFKasInfo(url: url, publicKeyPEM: TDFSegmentedPayloadTests.makeRSAPublicKeyPEM(), kid: "m1"),
+            TDFKasInfo(url: url, publicKeyPEM: P256.KeyAgreement.PrivateKey().publicKey.pemRepresentation, kid: "r1", keyType: .rsa),
         ]
     }
 

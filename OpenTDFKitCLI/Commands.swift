@@ -217,7 +217,7 @@ enum Commands {
             throw DecryptError.missingOAuthToken
         }
 
-        print("  Requesting rewrap from KAS (ephemeral P-256 session key)")
+        print("  Requesting rewrap from KAS (ephemeral session key)")
 
         // Shares tagged with their split ID; combined per OpenTDF split semantics
         // (same sid = alternatives, distinct sids XORed).
@@ -236,16 +236,16 @@ enum Commands {
             let configuration = await resolveConfiguration(kasURL: kasURL, token: oauthToken)
             let client = try KASRewrapClient(configuration: configuration, oauthToken: oauthToken)
 
-            guard let privateKeyPEM else {
-                // Stage-1 path: the library generates the ephemeral key, rewraps, and
-                // unwraps with go `tdfSalt()` = SHA256("TDF").
+            let entries = client.keyAccessObjects(in: container.manifest)
+            guard let privateKeyPEM, !entries.contains(where: { $0.type == .mlkemWrapped }) else {
+                // Stage-1 path: the library generates the ephemeral key of the kind each
+                // object needs, rewraps, and unwraps.
                 try await keyShares.append(contentsOf: client.rewrapAndUnwrapTDFShares(manifest: container.manifest))
                 continue
             }
 
             // A legacy RSA client key needs the raw wrapped bytes, so run the rewrap
             // here; the EC session unwrap is still preferred when the KAS offers one.
-            let entries = client.keyAccessObjects(in: container.manifest)
             let ephemeralPrivateKey = P256.KeyAgreement.PrivateKey()
             let result = try await client.rewrapTDF(
                 manifest: container.manifest,
@@ -608,6 +608,13 @@ enum Commands {
         let client = try KASRewrapClient(configuration: configuration, oauthToken: token)
         let result = try await client.fetchKasEcPublicKey(algorithm: .ecP256)
         return (result.compressedKey, result.kid)
+    }
+
+    static func fetchKASMLKEM1024PublicKey(kasURL: URL, token: String) async throws -> (pem: String, kid: String?) {
+        let configuration = await resolveConfiguration(kasURL: kasURL, token: token)
+        let client = try KASRewrapClient(configuration: configuration, oauthToken: token)
+        let result = try await client.fetchKasMLKEM1024PublicKey()
+        return (result.pem, result.kid)
     }
 
     /// Verify and parse a NanoTDF file using OpenTDFKit's parser
@@ -1193,9 +1200,14 @@ extension Commands {
         let publicKeyPEM = try loadKASPublicKeyPEM()
         let policy = try loadPolicy()
 
-        let builder = TDFJSONBuilder()
-            .kasURL(kasURL)
-            .kasPublicKey(publicKeyPEM)
+        let base = TDFJSONBuilder().kasURL(kasURL)
+        let usesEC = env["XT_WITH_ECWRAP"] == "true"
+        guard !usesEC || env["XT_WITH_MLKEM"] != "true" else {
+            throw CLIError.conflictingKeyWraps
+        }
+        let builder = usesEC
+            ? base.kasECPublicKey(publicKeyPEM)
+            : base.kasPublicKey(publicKeyPEM)
 
         let builderWithKid: TDFJSONBuilder = if let kid = env["TDF_KAS_KID"] {
             builder.kasKid(kid)
@@ -1242,9 +1254,14 @@ extension Commands {
         let publicKeyPEM = try loadKASPublicKeyPEM()
         let policy = try loadPolicy()
 
-        let builder = TDFCBORBuilder()
-            .kasURL(kasURL)
-            .kasPublicKey(publicKeyPEM)
+        let base = TDFCBORBuilder().kasURL(kasURL)
+        let usesEC = env["XT_WITH_ECWRAP"] == "true"
+        guard !usesEC || env["XT_WITH_MLKEM"] != "true" else {
+            throw CLIError.conflictingKeyWraps
+        }
+        let builder = usesEC
+            ? base.kasECPublicKey(publicKeyPEM)
+            : base.kasPublicKey(publicKeyPEM)
 
         let builderWithKid: TDFCBORBuilder = if let kid = env["TDF_KAS_KID"] {
             builder.kasKid(kid)

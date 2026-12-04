@@ -11,6 +11,10 @@ public enum BulkRewrapOutcome: Sendable {
     case denied
     /// This TDF could not be rewrapped.
     case failed(BulkRewrapFailure)
+    /// The list mixed ML-KEM and other TDFs, and the request holding this one
+    /// failed as a whole. The error is what the call throws when all its TDFs go
+    /// in one request: a `BulkRewrapError`, or the transport's error.
+    case requestFailed(any Error)
 }
 
 /// Why one TDF in a bulk rewrap failed. Carries no server text.
@@ -44,7 +48,8 @@ public struct BulkRewrapOptions: Sendable {
     /// The KAS evaluates one call's policies in a single access decision
     /// capped at 1,000 resources; going over fails every key access object.
     public static let policyLimit = 1000
-    /// Below the KAS's 4 MiB default request limit, with headroom.
+    /// Below the KAS's 4 MiB default request limit, with headroom. ML-KEM TDFs
+    /// reach it before `policyLimit`, at about 880 with a small policy.
     public static let defaultMaxRequestBodyBytes = 3 * 1024 * 1024
 
     /// Largest signed HTTP body to send, in bytes. Lower it when a front
@@ -126,6 +131,12 @@ public extension KASRewrapClient {
     /// The response's one session key is derived once and opens every result.
     /// The client key exists only for the duration of the call.
     ///
+    /// A TDF with an `mlkem-wrapped` key access object is rewrapped through it
+    /// with an ML-KEM-1024 client key. A list that mixes these with other TDFs is
+    /// sent as two requests. If one fails as a whole, its TDFs get `.requestFailed`
+    /// and the other's outcomes stand; the call throws only if both fail with the same
+    /// error.
+    ///
     /// - Parameters:
     ///   - manifests: The TDFs to rewrap.
     ///   - options: Request size limit.
@@ -133,8 +144,9 @@ public extension KASRewrapClient {
     /// - Throws: `BulkRewrapError` when the request is over a limit, or when
     ///   the call fails as a whole (HTTP error, access check unavailable,
     ///   unreadable response), so the caller can retry rather than read it as
-    ///   denials; errors from the transport (including cancellation)
-    ///   propagate unchanged.
+    ///   denials; errors from the transport propagate unchanged. With two
+    ///   requests, the call throws only when both fail with the same
+    ///   error or the task is cancelled.
     func rewrapAndUnwrapTDFs(
         _ manifests: [TDFManifest],
         options: BulkRewrapOptions = BulkRewrapOptions(),
@@ -152,17 +164,57 @@ public extension KASRewrapClient {
             guard entries.count <= BulkRewrapOptions.policyLimit else {
                 throw BulkRewrapError.tooManyPolicies(entries.count)
             }
-            let clientKey = P256.KeyAgreement.PrivateKey()
-            let body = try BulkSigner(client: self, clientKey: clientKey).body(for: entries)
-            guard body.count <= options.maxRequestBodyBytes else {
-                throw BulkRewrapError.requestTooLarge(body.count)
+            // Every request is built and checked before any is sent.
+            var batches: [(entries: [BulkEntry], clientKey: BulkClientKey, body: Data)] = []
+            for (usesMLKEM, group) in Dictionary(grouping: entries, by: \.usesMLKEM)
+                .sorted(by: { $0.key && !$1.key })
+            {
+                let clientKey: BulkClientKey = try usesMLKEM ? .mlkem1024(MLKEM1024.PrivateKey()) : .p256(P256.KeyAgreement.PrivateKey())
+                let body = try bulkRewrapBody(for: group, clientKey: clientKey)
+                guard body.count <= options.maxRequestBodyBytes else {
+                    throw BulkRewrapError.requestTooLarge(body.count)
+                }
+                batches.append((group, clientKey, body))
             }
-            for (index, outcome) in try await sendBulkRewrap(body: body, batch: entries, clientKey: clientKey) {
-                outcomes[index] = outcome
+            var failures: [any Error] = []
+            for (position, batch) in batches.enumerated() {
+                do {
+                    // A signed request lives 60 s, which the first one may have used up.
+                    let body = try position == 0
+                        ? batch.body : bulkRewrapBody(for: batch.entries, clientKey: batch.clientKey)
+                    for (index, outcome) in try await sendBulkRewrap(
+                        body: body, batch: batch.entries, clientKey: batch.clientKey,
+                    ) {
+                        outcomes[index] = outcome
+                    }
+                } catch {
+                    if Task.isCancelled {
+                        throw error
+                    }
+                    failures.append(error)
+                    for entry in batch.entries {
+                        outcomes[entry.index] = .requestFailed(error)
+                    }
+                }
+            }
+            if let first = failures.first, failures.count == batches.count,
+               failures.allSatisfy({ isSameFailure($0, first) })
+            {
+                throw first
             }
         }
         return outcomes.map { $0 ?? .failed(.noResult) }
     }
+}
+
+/// Whether two requests failed alike: equal `BulkRewrapError`s, or transport errors
+/// with the same domain and code.
+private func isSameFailure(_ lhs: any Error, _ rhs: any Error) -> Bool {
+    if let lhs = lhs as? BulkRewrapError {
+        return lhs == rhs as? BulkRewrapError
+    }
+    let (lhs, rhs) = (lhs as NSError, rhs as NSError)
+    return lhs.domain == rhs.domain && lhs.code == rhs.code
 }
 
 /// A manifest's policy request, or why it cannot be sent.
@@ -176,31 +228,18 @@ struct BulkEntry {
     /// Position in the caller's input.
     let index: Int
     let request: KASRewrapClient.StandardPolicyRequest
+    /// Whether it needs an ML-KEM-1024 client key; otherwise P-256.
+    let usesMLKEM: Bool
 
     var policyID: String {
         request.policy.id
     }
 }
 
-/// Signs bulk request bodies for one call with one client key.
-private struct BulkSigner {
-    let client: KASRewrapClient
-    let clientPublicKeyPEM: String
-    let signingKey: P256.Signing.PrivateKey
-
-    init(client: KASRewrapClient, clientKey: P256.KeyAgreement.PrivateKey) throws {
-        self.client = client
-        clientPublicKeyPEM = clientKey.publicKey.pemRepresentation
-        signingKey = try P256.Signing.PrivateKey(rawRepresentation: clientKey.rawRepresentation)
-    }
-
-    func body(for entries: some Collection<BulkEntry>) throws -> Data {
-        let unsigned = KASRewrapClient.StandardUnsignedRewrapRequest(
-            clientPublicKey: clientPublicKeyPEM,
-            requests: entries.map(\.request),
-        )
-        return try client.signedRewrapBody(requestBody: bulkEncoder.encode(unsigned), signingKey: signingKey)
-    }
+/// The client key of one bulk request.
+private enum BulkClientKey {
+    case p256(P256.KeyAgreement.PrivateKey)
+    case mlkem1024(MLKEM1024.PrivateKey)
 }
 
 private let bulkEncoder: JSONEncoder = {
@@ -251,10 +290,31 @@ private enum KASResultError {
 }
 
 extension KASRewrapClient {
+    /// One bulk request's signed body. A P-256 client key also signs it; an ML-KEM
+    /// key cannot, so the client's `signingKey` does.
+    private func bulkRewrapBody(for entries: [BulkEntry], clientKey: BulkClientKey) throws -> Data {
+        let clientPublicKeyPEM: String
+        let requestSigningKey: P256.Signing.PrivateKey
+        switch clientKey {
+        case let .p256(key):
+            clientPublicKeyPEM = key.publicKey.pemRepresentation
+            requestSigningKey = try P256.Signing.PrivateKey(rawRepresentation: key.rawRepresentation)
+        case let .mlkem1024(key):
+            clientPublicKeyPEM = TDFCrypto.mlkem1024PublicKeyPEM(key.publicKey)
+            requestSigningKey = signingKey
+        }
+        let unsigned = StandardUnsignedRewrapRequest(
+            clientPublicKey: clientPublicKeyPEM,
+            requests: entries.map(\.request),
+        )
+        return try signedRewrapBody(requestBody: bulkEncoder.encode(unsigned), signingKey: requestSigningKey)
+    }
+
     /// Builds a manifest's policy request (id `policy-<index>`), or the reason
     /// it cannot be sent to this KAS.
     func bulkEntry(for manifest: TDFManifest, index: Int) -> BulkEntryPreparation {
-        let keyAccessEntries = keyAccessObjects(in: manifest)
+        let (mlkem, classical) = Self.partitionBySessionKey(keyAccessObjects(in: manifest))
+        let keyAccessEntries = mlkem.isEmpty ? classical : mlkem
         guard !keyAccessEntries.isEmpty else {
             return .unsendable(.noKeyAccess)
         }
@@ -268,14 +328,14 @@ extension KASRewrapClient {
         ) else {
             return .unsendable(.invalidManifest)
         }
-        return .ready(BulkEntry(index: index, request: request))
+        return .ready(BulkEntry(index: index, request: request, usesMLKEM: !mlkem.isEmpty))
     }
 
     /// Sends the Rewrap call and maps its results to input positions.
     private func sendBulkRewrap(
         body: Data,
         batch: [BulkEntry],
-        clientKey: P256.KeyAgreement.PrivateKey,
+        clientKey: BulkClientKey,
     ) async throws -> [(Int, BulkRewrapOutcome)] {
         let request: URLRequest
         do {
@@ -306,8 +366,11 @@ extension KASRewrapClient {
             throw BulkRewrapError.requestRejected
         }
 
-        var sessionKEK: SymmetricKey?
-        if allResults.contains(where: { $0.status == "permit" }) {
+        var open: (Data) -> SymmetricKey? = { _ in nil }
+        switch clientKey {
+        case let .mlkem1024(clientKey):
+            open = { try? TDFKAS.unwrap(wrappedKey: $0, receiverPrivateKey: clientKey) }
+        case let .p256(clientKey) where allResults.contains(where: { $0.status == "permit" }):
             guard let pem = response.sessionPublicKey, !pem.isEmpty else {
                 throw BulkRewrapError.missingSessionKey
             }
@@ -316,12 +379,15 @@ extension KASRewrapClient {
             else {
                 throw BulkRewrapError.malformedResponse
             }
-            sessionKEK = shared.hkdfDerivedSymmetricKey(
+            let sessionKEK = shared.hkdfDerivedSymmetricKey(
                 using: SHA256.self,
                 salt: Self.standardTDFSessionSalt,
                 sharedInfo: Data(),
                 outputByteCount: 32,
             )
+            open = { try? Self.unwrapKey(wrappedKey: $0, sessionKEK: sessionKEK) }
+        case .p256:
+            break
         }
 
         var resultsByPolicy: [String: [KASResult]] = [:]
@@ -331,13 +397,13 @@ extension KASRewrapClient {
         return batch.map { entry in
             let sentIDs = Set(entry.request.keyAccessObjects.map(\.keyAccessObjectId))
             let results = (resultsByPolicy[entry.policyID] ?? []).filter { sentIDs.contains($0.keyAccessObjectId) }
-            return (entry.index, Self.bulkOutcome(results, sessionKEK: sessionKEK))
+            return (entry.index, Self.bulkOutcome(results, open: open))
         }
     }
 
     /// One TDF's outcome from its KAOs' results, which are alternatives for
     /// one DEK: any that opens is the DEK; tamper outranks a denial.
-    private static func bulkOutcome(_ results: [KASResult], sessionKEK: SymmetricKey?) -> BulkRewrapOutcome {
+    private static func bulkOutcome(_ results: [KASResult], open: (Data) -> SymmetricKey?) -> BulkRewrapOutcome {
         guard !results.isEmpty else {
             return .failed(.noResult)
         }
@@ -346,15 +412,11 @@ extension KASRewrapClient {
         var unwrapFailed = false
         for result in results {
             if result.status == "permit" {
-                if let sessionKEK,
-                   let wrappedBase64 = result.kasWrappedKey ?? result.entityWrappedKey,
+                if let wrappedBase64 = result.kasWrappedKey ?? result.entityWrappedKey,
                    let wrapped = Data(base64Encoded: wrappedBase64),
-                   wrapped.count > 28,
-                   let sealed = try? AES.GCM.SealedBox(combined: wrapped),
-                   var dek = try? AES.GCM.open(sealed, using: sessionKEK)
+                   let dek = open(wrapped)
                 {
-                    defer { dek.secureZero() }
-                    return .permitted(SymmetricKey(data: dek))
+                    return .permitted(dek)
                 }
                 unwrapFailed = true
                 continue

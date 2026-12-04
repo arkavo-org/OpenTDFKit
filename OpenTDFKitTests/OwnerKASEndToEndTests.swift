@@ -1,4 +1,4 @@
-@preconcurrency import CryptoKit
+import CryptoKit
 import Foundation
 @testable import OpenTDFKit
 import XCTest
@@ -151,11 +151,14 @@ actor FakeOwnerKAS: KASRewrapTransport {
                 ]),
             ])
         }
+        guard case let .p256(receiverKey) = request.clientPublicKey else {
+            throw TDFKASError.malformedRewrapRequest("clientPublicKey")
+        }
         let rewrapped = try TDFKAS.rewrap(
             keyAccessObject: entry.keyAccessObject,
             policyBase64: policy.policyBase64,
             kasPrivateKey: kasKey,
-            receiverPublicKey: request.clientPublicKey,
+            receiverPublicKey: receiverKey,
         )
         return try TDFKAS.rewrapResponseBody(sessionPublicKey: rewrapped.sessionPublicKey, responses: [
             .init(policyId: policy.policyId, results: [

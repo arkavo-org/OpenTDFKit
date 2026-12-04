@@ -252,6 +252,7 @@ final class TDFSegmentedPayloadTests: XCTestCase {
             url: XCTUnwrap(URL(string: "https://kas.example.com/kas")),
             publicKeyPEM: pem,
             kid: "r1",
+            keyType: .rsa,
         )
         let policy = try TDFPolicy(json: Data(#"{"uuid":"segmented-test","body":{"dataAttributes":[],"dissem":[]}}"#.utf8))
         return TDFEncryptionConfiguration(kas: kasInfo, policy: policy)

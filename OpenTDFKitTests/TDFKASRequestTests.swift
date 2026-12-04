@@ -1,4 +1,4 @@
-@preconcurrency import CryptoKit
+import CryptoKit
 import Foundation
 @testable import OpenTDFKit
 import XCTest
@@ -20,7 +20,10 @@ final class TDFKASRequestTests: XCTestCase {
         XCTAssertEqual(request.requestTokenDigest, TDFKAS.requestTokenDigest(token))
         XCTAssertEqual(request.expiresAt, Date(timeIntervalSince1970: TimeInterval(now + 900)))
         XCTAssertEqual(request.issuedAt, Date(timeIntervalSince1970: TimeInterval(now)))
-        XCTAssertEqual(request.clientPublicKey.x963Representation, clientKey.publicKey.x963Representation)
+        guard case let .p256(sentKey) = request.clientPublicKey else {
+            return XCTFail("expected a P-256 client key")
+        }
+        XCTAssertEqual(sentKey.x963Representation, clientKey.publicKey.x963Representation)
         XCTAssertEqual(request.policies.count, 1)
         let policy = try XCTUnwrap(request.policies.first)
         XCTAssertEqual(policy.policyId, "policy")
@@ -101,6 +104,32 @@ final class TDFKASRequestTests: XCTestCase {
         assertMalformed(Data(#"{"other":"x"}"#.utf8))
         try assertMalformed(Self.wrap("only.two"))
         assertMalformed(Data("not json".utf8))
+    }
+
+    func testClientKeysOtherThanP256AndMLKEM1024Refused() throws {
+        for pem in try [
+            MLKEMKeyWrapTests.mlkem768PEM(),
+            P384.KeyAgreement.PrivateKey().publicKey.pemRepresentation,
+            Self.rsaPublicKeyPEM(),
+        ] {
+            var bodyObject = try requestBody()
+            bodyObject["clientPublicKey"] = pem
+            let (body, _) = try signedRequest(requestBody: bodyObject, exp: now + 60, iat: now)
+            assertMalformed(body)
+        }
+    }
+
+    /// A fresh RSA-2048 public key as PEM SubjectPublicKeyInfo.
+    private static func rsaPublicKeyPEM() throws -> String {
+        let attributes = [kSecAttrKeyType: kSecAttrKeyTypeRSA, kSecAttrKeySizeInBits: 2048] as CFDictionary
+        let key = try XCTUnwrap(SecKeyCreateRandomKey(attributes, nil).flatMap(SecKeyCopyPublicKey))
+        let pkcs1 = try XCTUnwrap(SecKeyCopyExternalRepresentation(key, nil)) as Data
+        func tlv(_ tag: UInt8, _ body: Data) -> Data {
+            Data([tag, 0x82, UInt8(body.count >> 8), UInt8(body.count & 0xFF)]) + body
+        }
+        let algorithm = Data([0x30, 0x0D, 0x06, 0x09, 0x2A, 0x86, 0x48, 0x86, 0xF7, 0x0D, 0x01, 0x01, 0x01, 0x05, 0x00])
+        let spki = tlv(0x30, algorithm + tlv(0x03, Data([0x00]) + pkcs1))
+        return "-----BEGIN PUBLIC KEY-----\n\(spki.base64EncodedString(options: [.lineLength64Characters, .endLineWithLineFeed]))\n-----END PUBLIC KEY-----\n"
     }
 
     /// The phone must parse an expired request so it can sign REQUEST_EXPIRED.

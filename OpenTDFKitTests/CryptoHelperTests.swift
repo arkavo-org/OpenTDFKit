@@ -1,4 +1,4 @@
-@preconcurrency import CryptoKit // Add this to handle Sendable warnings
+import CryptoKit
 import Foundation
 @testable import OpenTDFKit
 import XCTest

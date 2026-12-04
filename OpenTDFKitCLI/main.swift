@@ -158,7 +158,10 @@ struct OpenTDFKitCLI {
           CLIENTSECRET       OAuth client secret
           KASURL             KAS endpoint URL
           PLATFORMURL        Platform endpoint URL
-          XT_WITH_ECWRAP     true: tdf encrypt wraps to the KAS EC P-256 key (ec-wrapped)
+          XT_WITH_ECWRAP     true: encrypt wraps to the KAS EC P-256 key (ec-wrapped)
+          XT_WITH_MLKEM      true: tdf encrypt wraps to the KAS ML-KEM-1024 key (mlkem-wrapped)
+                             Without either, tdf wraps to the KAS RSA key (as xtest
+                             expects); json and cbor use ML-KEM-1024
 
         Examples:
           OpenTDFKitCLI encrypt input.txt output.ntdf nano
@@ -552,17 +555,23 @@ struct OpenTDFKitCLI {
 
     /// Build the TDF encryption config.
     ///
-    /// `XT_WITH_ECWRAP=true` (the xtest `tdf-ecwrap` container) wraps the DEK to
-    /// the KAS's EC P-256 key as an `ec-wrapped` key access object; otherwise to
+    /// `XT_WITH_MLKEM=true` wraps the DEK to the KAS's ML-KEM-1024 key as an
+    /// `mlkem-wrapped` key access object, and `XT_WITH_ECWRAP=true` (the xtest
+    /// `tdf-ecwrap` container) to its EC P-256 key as `ec-wrapped`; otherwise to
     /// its RSA key as `wrapped`.
     ///
     /// KAS public key resolution:
     /// 1. `TDF_KAS_PUBLIC_KEY` / `TDF_KAS_PUBLIC_KEY_PATH` (offline override; its
-    ///    kind must match the mode, and EC needs `TDF_KAS_KID`)
+    ///    kind must match the mode, and EC and ML-KEM need `TDF_KAS_KID`)
     /// 2. Live fetch via client-credentials + Connect/REST PublicKey (Stage-1 / xtest)
     private static func buildTDFConfiguration(for inputURL: URL) async throws -> TDFEncryptionConfiguration {
         let env = ProcessInfo.processInfo.environment
-        let ecWrap = env["XT_WITH_ECWRAP"] == "true"
+        let keyType: TDFKasInfo.KeyType = switch (env["XT_WITH_MLKEM"] == "true", env["XT_WITH_ECWRAP"] == "true") {
+        case (true, true): throw CLIError.conflictingKeyWraps
+        case (true, false): .mlkem1024
+        case (false, true): .ecP256
+        case (false, false): .rsa
+        }
 
         guard let kasURLString = env["TDF_KAS_URL"] ?? env["KASURL"], let kasURL = URL(string: kasURLString) else {
             throw CLIError.missingEnvironmentVariable("TDF_KAS_URL or KASURL")
@@ -587,7 +596,15 @@ struct OpenTDFKitCLI {
                 clientID: clientID,
                 clientSecret: clientSecret,
             )
-            if ecWrap {
+            switch keyType {
+            case .mlkem1024:
+                let fetched = try await Commands.fetchKASMLKEM1024PublicKey(kasURL: kasURL, token: token)
+                publicKeyPEM = fetched.pem
+                if kid == nil {
+                    kid = fetched.kid
+                }
+                print("Fetched KAS ML-KEM-1024 public key (kid=\(kid ?? "none"))")
+            case .ecP256:
                 let fetched = try await Commands.fetchKASPublicKey(kasURL: kasURL, token: token)
                 publicKeyPEM = try P256.KeyAgreement.PublicKey(compressedRepresentation: fetched.compressedKey)
                     .pemRepresentation
@@ -595,7 +612,7 @@ struct OpenTDFKitCLI {
                     kid = fetched.kid
                 }
                 print("Fetched KAS EC P-256 public key (kid=\(kid ?? "none"))")
-            } else {
+            case .rsa:
                 let fetched = try await Commands.fetchKASRSAPublicKey(
                     kasURL: kasURL,
                     platformURL: platformURL,
@@ -617,7 +634,7 @@ struct OpenTDFKitCLI {
             publicKeyPEM: publicKeyPEM,
             kid: kid,
             schemaVersion: env["TDF_KAS_SCHEMA_VERSION"],
-            keyType: ecWrap ? .ecP256 : .rsa,
+            keyType: keyType,
         )
 
         let policy = try TDFPolicy(json: policyData)
@@ -781,11 +798,18 @@ struct OpenTDFKitCLI {
             // (go SDK scheme) to the KAS's P-256 key; decrypt always rewraps with
             // an EC P-256 session key.
             return 0
+        case "mlkem1024-wrap":
+            // XT_WITH_MLKEM=true: encrypt writes an mlkem-wrapped key access object
+            // to the KAS's ML-KEM-1024 key; decrypt rewraps it with an ML-KEM-1024
+            // session key. Narrower than xtest's mechanism-mlkem (below).
+            return 0
         case "assertions", "assertion_verification",
              "attribute_traversal", "audit_logging", "autoconfigure",
              "better-messages-2024", "bulk_rewrap", "dpop", "dpop_nonce_challenge",
              "hexaflexible", "kasallowlist", "key_management",
              "mechanism-rsa-4096", "mechanism-ec-curves-384-521",
+             // xtest's mechanism-mlkem also needs ML-KEM-768 and autoconfigure;
+             // XT_WITH_MLKEM=true writes ML-KEM-1024.
              "mechanism-xwing", "mechanism-secpmlkem", "mechanism-mlkem",
              "nano_attribute_bug", "nano_policymode_plaintext", "ns_grants",
              "obligations":
@@ -797,7 +821,7 @@ struct OpenTDFKitCLI {
     }
 }
 
-enum CLIError: LocalizedError {
+enum CLIError: Error, CustomStringConvertible {
     case missingArgument(String)
     case fileNotFound(String)
     case directoryNotFound(String)
@@ -808,8 +832,9 @@ enum CLIError: LocalizedError {
     case invalidSymmetricKey
     case invalidPolicy
     case invalidChunkSize(String)
+    case conflictingKeyWraps
 
-    var errorDescription: String? {
+    var description: String {
         switch self {
         case let .missingArgument(message):
             message
@@ -831,6 +856,8 @@ enum CLIError: LocalizedError {
             "Unable to load policy JSON for standard TDF encryption."
         case let .invalidChunkSize(value):
             "Invalid chunk size: '\(value)'. Use format like: 2m, 5m, 25m, 1024k, or raw bytes."
+        case .conflictingKeyWraps:
+            "XT_WITH_MLKEM and XT_WITH_ECWRAP are both true; set only one."
         }
     }
 }
