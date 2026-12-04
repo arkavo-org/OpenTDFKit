@@ -126,6 +126,7 @@ swift build -c release --product OpenTDFKitCLI
 .build/release/OpenTDFKitCLI supports nano_ecdsa    # exit 0 (supported)
 .build/release/OpenTDFKitCLI supports tdf           # exit 0 (supported)
 .build/release/OpenTDFKitCLI supports ecwrap        # exit 0 (supported)
+.build/release/OpenTDFKitCLI supports mlkem1024-wrap # exit 0 (tdf ML-KEM-1024 wrap; not mechanism-mlkem)
 ```
 
 ### Environment Configuration

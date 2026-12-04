@@ -14,6 +14,12 @@
 # CWT-only and cannot start against the harness's Keycloak IdP. Only the go
 # client comes from the fork.
 #
+# ML-KEM-1024: test_mlkem_static.py wraps to the platform KAS's static
+# `mlkem:1024` key (kid m1, served on /kas/v2/kas_public_key) and decrypts through
+# a live KAS rewrap with an ML-KEM-1024 session key. Needs a platform with
+# opentdf/platform#3814 (ML-KEM session keys). The run fails if that test is
+# skipped or absent.
+#
 # Cross-repo: opentdf-tests community-xtest.yml exercises OpenTDFKit the other
 # direction.
 name: X-Test
@@ -373,6 +379,18 @@ jobs:
           ./sdk/swift/dist/main/cli.sh supports tdf
           ./sdk/swift/dist/main/cli.sh supports hexless
           ./sdk/swift/dist/main/cli.sh supports ecwrap
+          ./sdk/swift/dist/main/cli.sh supports mlkem1024-wrap
+
+      - name: Require the platform KAS to serve mlkem:1024
+        run: |-
+          set -euo pipefail
+          # A missing key must fail here, not turn the ML-KEM test into a skip.
+          body=$(curl -fsS -X POST "http://localhost:8080/kas.AccessService/PublicKey" \
+            -H 'Content-Type: application/json' \
+            -d '{"algorithm":"mlkem:1024"}')
+          echo "$body" | jq -e '.kid != null and (.publicKey | length > 0)' >/dev/null \
+            || { echo "::error::KAS has no mlkem:1024 key: $body"; exit 1; }
+          echo "KAS mlkem:1024 kid=$(echo "$body" | jq -r .kid) publicKey chars=$(echo "$body" | jq -r '.publicKey | length')"
 
       - name: Platform version
         working-directory: ${{ steps.run-platform.outputs.platform-working-dir }}
@@ -428,8 +446,43 @@ jobs:
             --focus swift \
             -m stage1 \
             -ra -v \
-            test_tdfs.py \
+            test_tdfs.py test_mlkem_static.py \
             | tee test-results/opentdfkit-xtest.log
+
+      - name: Require the ML-KEM-1024 live test to have run
+        if: success()
+        working-directory: otdftests/xtest
+        env:
+          PLATFORM_LOG_FILE: "../../${{ steps.run-platform.outputs.platform-log-file }}"
+        run: |-
+          set -euo pipefail
+          python3 -I - <<'PY'
+          import sys
+          import xml.etree.ElementTree as ET
+
+          name = "test_mlkem_1024_static_key_roundtrip"
+          passed, bad = [], []
+          for tc in ET.parse("test-results/opentdfkit-xtest.junit.xml").iter("testcase"):
+              if not tc.get("name", "").startswith(name):
+                  continue
+              skip = tc.find("skipped")
+              if tc.find("failure") is not None or tc.find("error") is not None:
+                  bad.append(f"{tc.get('name')}: failed")
+              elif skip is not None:
+                  # Only an encrypt SDK without the wrap may skip (go).
+                  if "[mlkem1024-wrap]" not in (skip.get("message") or ""):
+                      bad.append(f"{tc.get('name')}: skipped: {skip.get('message')}")
+              else:
+                  passed.append(tc.get("name"))
+          print("ML-KEM-1024 live cases passed:", *passed, sep="\n  ")
+          if bad:
+              sys.exit("ML-KEM-1024 live test did not run clean:\n  " + "\n  ".join(bad))
+          # Only swift can encrypt the wrap, so any pass is a swift-encrypt case.
+          if not any(n.count("swift@main") == 2 for n in passed):
+              sys.exit("the swift -> swift ML-KEM-1024 case did not pass")
+          PY
+          echo "--- platform log: mlkem rewrap ---"
+          grep -i 'mlkem\|ml-kem' "${PLATFORM_LOG_FILE}" | grep -i 'rewrap' | tail -n 20 || true
 
       - name: Upload results
         if: success() || failure()
