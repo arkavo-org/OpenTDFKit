@@ -144,6 +144,7 @@ public final class KASRewrapClient: KASRewrapClientProtocol, Sendable {
         case ecP256 = "ec:secp256r1"
         case ecP384 = "ec:secp384r1"
         case ecP521 = "ec:secp521r1"
+        case mlkem1024 = "mlkem:1024"
 
         /// Detect algorithm from key access type
         public static func from(accessType: TDFKeyAccessObject.AccessType) -> RewrapAlgorithm {
@@ -152,7 +153,9 @@ public final class KASRewrapClient: KASRewrapClientProtocol, Sendable {
                 .ecP256 // Default to P-256 for EC
             case .wrapped, .remote, .remoteWrapped:
                 .rsa2048
-            case .hybridWrapped, .mlkemWrapped:
+            case .mlkemWrapped:
+                .mlkem1024
+            case .hybridWrapped:
                 // The Go SDK sends no algorithm hint for KEM-wrapped keys; send the
                 // KAS's default and leave key selection to the key access type and kid.
                 .rsa2048
@@ -635,15 +638,39 @@ public final class KASRewrapClient: KASRewrapClientProtocol, Sendable {
     ///   - clientPrivateKey: Client's P-256 private key for ECDH. Its public key is sent in the request
     ///                       and the same key is used to sign the JWT (converted to signing key).
     /// - Returns: Mapping of KeyAccessObjectId to wrapped key data and optional session public key when EC wrapping is used.
+    /// - Throws: `KASRewrapError.mlkemSessionKeyRequired` when this KAS holds an
+    ///   `mlkem-wrapped` key access object; use the ML-KEM-1024 form.
     public func rewrapTDF(
         manifest: TDFManifest,
         clientPrivateKey: P256.KeyAgreement.PrivateKey,
     ) async throws -> TDFKASRewrapResult {
-        // Convert KeyAgreement key to Signing key (same underlying P-256 key)
-        let signingKey = try P256.Signing.PrivateKey(rawRepresentation: clientPrivateKey.rawRepresentation)
-        let clientPublicKeyPEM = clientPrivateKey.publicKey.pemRepresentation
+        let entries = keyAccessObjects(in: manifest)
+        try Self.requireClassical(entries)
+        return try await rewrapTDF(manifest: manifest, keyAccessEntries: entries, clientPrivateKey: clientPrivateKey)
+    }
 
-        let keyAccessEntries = keyAccessObjects(in: manifest)
+    /// `rewrapTDF` for `entries`, none of which is `mlkem-wrapped`.
+    private func rewrapTDF(
+        manifest: TDFManifest,
+        keyAccessEntries: [TDFKeyAccessObject],
+        clientPrivateKey: P256.KeyAgreement.PrivateKey,
+    ) async throws -> TDFKASRewrapResult {
+        try await rewrapTDF(
+            manifest: manifest,
+            keyAccessEntries: keyAccessEntries,
+            clientPublicKeyPEM: clientPrivateKey.publicKey.pemRepresentation,
+            // Same underlying P-256 key
+            signingKey: P256.Signing.PrivateKey(rawRepresentation: clientPrivateKey.rawRepresentation),
+        )
+    }
+
+    /// Sends one Rewrap for `keyAccessEntries`; result id `kao-<i>` is element `i`.
+    func rewrapTDF(
+        manifest: TDFManifest,
+        keyAccessEntries: [TDFKeyAccessObject],
+        clientPublicKeyPEM: String,
+        signingKey: P256.Signing.PrivateKey,
+    ) async throws -> TDFKASRewrapResult {
         guard !keyAccessEntries.isEmpty else {
             throw KASRewrapError.invalidTDFRequest("No key access entries for KAS \(kasIdentityURL)")
         }
@@ -764,10 +791,10 @@ public final class KASRewrapClient: KASRewrapClientProtocol, Sendable {
     }
 
     /// Rewraps a standard TDF's key access object(s) at the KAS and unwraps the
-    /// returned session-wrapped DEK locally. Generates the ephemeral P-256 client
-    /// key, calls `rewrapTDF`, parses the session public key PEM, and derives the
-    /// KEK with the standard-TDF HKDF salt (`standardTDFSessionSalt`), which
-    /// differs from the NanoTDF salt `unwrapKey` defaults to.
+    /// returned session-wrapped DEK locally, with an ephemeral client key of the
+    /// kind the key access object needs: ML-KEM-1024 for `mlkem-wrapped`, else
+    /// P-256, whose KEK uses the standard-TDF HKDF salt (`standardTDFSessionSalt`),
+    /// not the NanoTDF salt `unwrapKey` defaults to.
     ///
     /// The manifest must hold a single key split: every key access object shares
     /// one split ID (`sid`, absent counts as one ID), so any of them yields the
@@ -775,8 +802,8 @@ public final class KASRewrapClient: KASRewrapClientProtocol, Sendable {
     /// `KASRewrapError.invalidTDFRequest` before any request is sent — call
     /// `rewrapAndUnwrapTDFShares` at each KAS and pass the shares to
     /// `TDFDecryptor.decrypt(container:keyShares:)`. With no key access object for this KAS,
-    /// `rewrapTDF` throws `KASRewrapError.invalidTDFRequest`. A permit without a
-    /// session public key throws `KASRewrapError.missingSessionKey`; a wrapped
+    /// `rewrapTDF` throws `KASRewrapError.invalidTDFRequest`. A permit to a P-256
+    /// client key without a session public key throws `KASRewrapError.missingSessionKey`; a wrapped
     /// key that fails to open (wrong salt, wrong client key, corrupt bytes)
     /// throws `KASRewrapError.keyUnwrapFailed`.
     /// - Parameter manifest: The parsed TDF manifest containing key access entries.
@@ -809,12 +836,33 @@ public final class KASRewrapClient: KASRewrapClientProtocol, Sendable {
     /// key with the session key, tagged with its object's split ID. For a
     /// split-key manifest, collect shares from every KAS and pass them to
     /// `TDFDecryptor.decrypt(container:keyShares:)`.
+    ///
+    /// `mlkem-wrapped` objects are rewrapped with an ML-KEM-1024 session key and
+    /// the rest with a P-256 one, so a manifest with both makes two requests. A
+    /// split with an `mlkem-wrapped` object is only rewrapped through it: asking
+    /// for the same share under a classical key would undo the ML-KEM wrap.
     /// - Parameter manifest: The parsed TDF manifest containing key access entries.
-    /// - Returns: One share per permitted key access object at this KAS.
+    /// - Returns: One share per key access object sent to this KAS.
     public func rewrapAndUnwrapTDFShares(manifest: TDFManifest) async throws -> [TDFKeyShare] {
-        let entries = keyAccessObjects(in: manifest)
+        let (mlkem, classical) = Self.partitionBySessionKey(keyAccessObjects(in: manifest))
+        var shares: [TDFKeyShare] = []
+        if !mlkem.isEmpty {
+            shares = try await rewrapAndUnwrapMLKEMShares(manifest: manifest, entries: mlkem)
+        }
+        if !classical.isEmpty || mlkem.isEmpty {
+            shares += try await rewrapAndUnwrapClassicalShares(manifest: manifest, entries: classical)
+        }
+        return shares
+    }
+
+    private func rewrapAndUnwrapClassicalShares(
+        manifest: TDFManifest,
+        entries: [TDFKeyAccessObject],
+    ) async throws -> [TDFKeyShare] {
         let clientPrivateKey = P256.KeyAgreement.PrivateKey()
-        let result = try await rewrapTDF(manifest: manifest, clientPrivateKey: clientPrivateKey)
+        let result = try await rewrapTDF(
+            manifest: manifest, keyAccessEntries: entries, clientPrivateKey: clientPrivateKey,
+        )
 
         guard let sessionPEM = result.sessionPublicKeyPEM, !sessionPEM.isEmpty else {
             throw KASRewrapError.missingSessionKey
@@ -834,25 +882,35 @@ public final class KASRewrapClient: KASRewrapClientProtocol, Sendable {
                     sharedInfo: Data(),
                     outputByteCount: 32,
                 )
-            // Validate `kao-<index>` prefix, bounds, and sort numerically (not lexicographically).
-            let indexedResults: [(index: Int, wrappedKey: Data)] = try result.wrappedKeys.map { objectID, wrappedKey in
-                guard objectID.hasPrefix("kao-"),
-                      let index = Int(objectID.dropFirst("kao-".count)),
-                      entries.indices.contains(index)
-                else {
-                    throw KASRewrapError.invalidResponse
-                }
-                return (index: index, wrappedKey: wrappedKey)
-            }
-            return try indexedResults.sorted { $0.index < $1.index }.map { entry in
-                let sid = entries[entry.index].sid
-                let key = try Self.unwrapKey(wrappedKey: entry.wrappedKey, sessionKEK: sessionKEK)
-                return TDFKeyShare(sid: sid, key: key)
+            return try Self.shares(in: result, entries: entries) {
+                try Self.unwrapKey(wrappedKey: $0, sessionKEK: sessionKEK)
             }
         } catch let error as KASRewrapError {
             throw error
         } catch {
             throw KASRewrapError.keyUnwrapFailed(String(describing: error))
+        }
+    }
+
+    /// The shares in a rewrap result, opened with `unwrap` and tagged with their
+    /// entry's split ID, in entry order.
+    static func shares(
+        in result: TDFKASRewrapResult,
+        entries: [TDFKeyAccessObject],
+        unwrap: (Data) throws -> SymmetricKey,
+    ) throws -> [TDFKeyShare] {
+        // Validate `kao-<index>` prefix, bounds, and sort numerically (not lexicographically).
+        let indexedResults: [(index: Int, wrappedKey: Data)] = try result.wrappedKeys.map { objectID, wrappedKey in
+            guard objectID.hasPrefix("kao-"),
+                  let index = Int(objectID.dropFirst("kao-".count)),
+                  entries.indices.contains(index)
+            else {
+                throw KASRewrapError.invalidResponse
+            }
+            return (index: index, wrappedKey: wrappedKey)
+        }
+        return try indexedResults.sorted { $0.index < $1.index }.map { entry in
+            try TDFKeyShare(sid: entries[entry.index].sid, key: unwrap(entry.wrappedKey))
         }
     }
 
@@ -869,7 +927,21 @@ public final class KASRewrapClient: KASRewrapClientProtocol, Sendable {
         guard algorithm == .ecP256 || algorithm == .ecP384 || algorithm == .ecP521 else {
             throw KASRewrapError.unsupportedKeyAlgorithm(algorithm.rawValue)
         }
+        let keyResponse = try await fetchKasPublicKey(algorithm: algorithm)
 
+        // Validate and parse the PEM
+        let result = try Self.validateEcPublicKeyPEM(keyResponse.publicKey, expectedAlgorithm: algorithm)
+
+        return KasEcPublicKeyResult(
+            compressedKey: result.compressedKey,
+            pem: keyResponse.publicKey,
+            kid: keyResponse.kid,
+            key: result.key,
+        )
+    }
+
+    /// Fetches the KAS's public key for `algorithm` without checking its kind.
+    func fetchKasPublicKey(algorithm: RewrapAlgorithm) async throws -> KasEcPublicKeyResponse {
         var request: URLRequest
         switch endpoints.transport {
         case .connect:
@@ -906,23 +978,11 @@ public final class KASRewrapClient: KASRewrapClientProtocol, Sendable {
 
         switch httpResponse.statusCode {
         case 200:
-            // Parse the JSON response
-            let keyResponse: KasEcPublicKeyResponse
             do {
-                keyResponse = try JSONDecoder().decode(KasEcPublicKeyResponse.self, from: data)
+                return try JSONDecoder().decode(KasEcPublicKeyResponse.self, from: data)
             } catch {
                 throw KASRewrapError.keyFetchFailed("Failed to parse response: \(error.localizedDescription)")
             }
-
-            // Validate and parse the PEM
-            let result = try Self.validateEcPublicKeyPEM(keyResponse.publicKey, expectedAlgorithm: algorithm)
-
-            return KasEcPublicKeyResult(
-                compressedKey: result.compressedKey,
-                pem: keyResponse.publicKey,
-                kid: keyResponse.kid,
-                key: result.key,
-            )
         case 401:
             let message = String(data: data, encoding: .utf8)
             throw KASRewrapError.authenticationFailed(message)
@@ -1303,7 +1363,7 @@ public final class KASRewrapClient: KASRewrapClientProtocol, Sendable {
         return try unwrapKey(wrappedKey: wrappedKey, sessionKEK: symmetricKey)
     }
 
-    private static func unwrapKey(
+    static func unwrapKey(
         wrappedKey: Data,
         sessionKEK: SymmetricKey,
     ) throws -> SymmetricKey {
@@ -1458,6 +1518,9 @@ public enum KASRewrapError: Error, CustomStringConvertible {
     /// `prepareRewrap` options are unusable (a past `expiresAt`, an extension
     /// that is not JSON or that reuses a standard `requestBody` member name).
     case invalidRewrapOptions(String)
+    /// A P-256 client key was given for an `mlkem-wrapped` key access object, whose
+    /// key must not travel under a classical key; nothing was sent.
+    case mlkemSessionKeyRequired
     /// A KAS answered `202` without a `Location` to poll.
     case pendingWithoutLocation
     /// A `202`'s `Location` is not on the KAS's origin; the bearer token is not
@@ -1500,6 +1563,8 @@ public enum KASRewrapError: Error, CustomStringConvertible {
             "Failed to unwrap KAS session-wrapped key: \(reason)"
         case let .invalidRewrapOptions(reason):
             "Invalid rewrap options: \(reason)"
+        case .mlkemSessionKeyRequired:
+            "An mlkem-wrapped key access object needs an ML-KEM-1024 client key"
         case .pendingWithoutLocation:
             "KAS answered 202 without a Location to poll"
         case let .unsafeLocation(location):

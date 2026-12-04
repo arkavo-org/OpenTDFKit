@@ -88,7 +88,9 @@ public enum TDFKAS {
         guard share.count == shareByteCount else {
             throw TDFKASError.keyUnwrapFailed
         }
-        try verifyPolicyBinding(keyAccessObject.policyBinding, policyBase64: policyBase64, share: share)
+        try verifyPolicyBinding(
+            keyAccessObject.policyBinding, policyBase64: policyBase64, share: SymmetricKey(data: share),
+        )
 
         let sessionPrivateKey = P256.KeyAgreement.PrivateKey()
         let sealed = try AES.GCM.seal(share, using: TDFCrypto.deriveKASWrapKey(sessionPrivateKey, receiverPublicKey))
@@ -180,10 +182,10 @@ public enum TDFKAS {
     /// spec PR #70) and `hash` is Base64 of the raw 32-byte
     /// `HMAC-SHA256(share, policyBase64)`, compared in constant time. go's
     /// legacy `Base64(hex(HMAC))` form is refused.
-    private static func verifyPolicyBinding(
+    static func verifyPolicyBinding(
         _ binding: TDFPolicyBinding,
         policyBase64: String,
-        share: Data,
+        share: SymmetricKey,
     ) throws {
         guard binding.alg == "HS256" || binding.alg.isEmpty,
               let expected = Data(base64Encoded: binding.hash),
@@ -191,7 +193,7 @@ public enum TDFKAS {
               HMAC<SHA256>.isValidAuthenticationCode(
                   expected,
                   authenticating: Data(policyBase64.utf8),
-                  using: SymmetricKey(data: share),
+                  using: share,
               )
         else {
             throw TDFKASError.policyBindingRefused
@@ -204,7 +206,8 @@ public enum TDFKAS {
 /// Failures of `TDFKAS`. No description contains key material, a key share or
 /// an HMAC.
 public enum TDFKASError: Error, CustomStringConvertible, Equatable {
-    /// The key access object's `type` is not `ec-wrapped`.
+    /// The key access object's `type` is not the one this rewrap serves
+    /// (`ec-wrapped` with a P-256 key, `mlkem-wrapped` with an ML-KEM-1024 key).
     case unsupportedKeyAccessType(String)
     /// The key access object has no `ephemeralPublicKey`, or an empty one.
     case missingEphemeralPublicKey
@@ -233,7 +236,7 @@ public enum TDFKASError: Error, CustomStringConvertible, Equatable {
     public var description: String {
         switch self {
         case let .unsupportedKeyAccessType(type):
-            "Key access object type '\(type)' is not supported; expected 'ec-wrapped'"
+            "Key access object type '\(type)' is not served with this KAS key"
         case .missingEphemeralPublicKey:
             "Key access object has no ephemeral public key"
         case .ephemeralKeyNotPEM:

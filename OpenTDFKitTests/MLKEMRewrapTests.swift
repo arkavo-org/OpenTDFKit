@@ -1,0 +1,422 @@
+@preconcurrency import CryptoKit
+@testable import OpenTDFKit
+import XCTest
+
+/// ML-KEM-1024 content keys end to end: encrypt, rewrap through a fake KAS built
+/// from the wire definition (TDF-JSON draft-01 §3.3.2 and §3.4), decrypt.
+final class MLKEMRewrapTests: XCTestCase {
+    private let plaintext = Data("post-quantum payload".utf8)
+    private let kasURL = URL(string: "https://kas.example.com/kas")!
+
+    // MARK: - Encrypt
+
+    func testEncryptWritesAnMLKEMWrappedKeyAccessObject() throws {
+        let kas = try FakeMLKEMKAS()
+        let container = try TDFEncryptor().encrypt(plaintext: plaintext, configuration: configuration(kas)).container
+        let kao = try XCTUnwrap(container.manifest.encryptionInformation.keyAccess.first)
+        XCTAssertEqual(kao.type.rawValue, "mlkem-wrapped")
+        XCTAssertEqual(kao.kid, "m1")
+        XCTAssertNil(kao.ephemeralPublicKey)
+        XCTAssertEqual(Data(base64Encoded: kao.wrappedKey)?.count, 1638)
+        XCTAssertEqual(kao.wrappedKey.count, 2184)
+    }
+
+    func testEncryptRefusesAnUnusableMLKEMConfiguration() throws {
+        let pem = try TDFCrypto.mlkem1024PublicKeyPEM(MLKEM1024.PrivateKey().publicKey)
+        let policy = try Self.policy()
+        func encrypt(_ pem: String, kid: String?, keySize: TDFKeySize = .bits256) throws {
+            _ = try TDFEncryptor().encrypt(plaintext: plaintext, configuration: TDFEncryptionConfiguration(
+                kas: TDFKasInfo(url: kasURL, publicKeyPEM: pem, kid: kid, keyType: .mlkem1024),
+                policy: policy, keySize: keySize,
+            ))
+        }
+        for kid in [nil, "", "  "] {
+            XCTAssertThrowsError(try encrypt(pem, kid: kid)) {
+                XCTAssertEqual($0 as? TDFEncryptError, .mlkemKasRequiresKeyID)
+            }
+        }
+        XCTAssertThrowsError(try encrypt(pem, kid: "m1", keySize: .bits128)) {
+            XCTAssertEqual($0 as? TDFEncryptError, .mlkemKasRequiresAES256)
+        }
+        XCTAssertThrowsError(try encrypt(MLKEMKeyWrapTests.mlkem768PEM(), kid: "m1"))
+        XCTAssertThrowsError(try encrypt(P256.KeyAgreement.PrivateKey().publicKey.pemRepresentation, kid: "m1"))
+    }
+
+    // MARK: - Rewrap
+
+    func testRewrapAndDecrypt() async throws {
+        for reply in FakeMLKEMKAS.Reply.allCases {
+            let kas = try FakeMLKEMKAS(reply: reply)
+            let container = try TDFEncryptor().encrypt(plaintext: plaintext, configuration: configuration(kas)).container
+            let key = try await makeClient(kas).rewrapAndUnwrapTDF(manifest: container.manifest)
+            XCTAssertEqual(try TDFDecryptor().decrypt(container: container, symmetricKey: key), plaintext, "\(reply)")
+            let requests = await kas.requests
+            XCTAssertEqual(requests.map(\.clientKey), [.mlkem1024])
+            XCTAssertEqual(requests.first?.algorithm, "mlkem:1024")
+        }
+    }
+
+    /// A manifest whose splits need different session keys makes one request per
+    /// kind, and the shares still combine.
+    func testSplitAcrossMLKEMAndECUsesOneRequestPerSessionKey() async throws {
+        let kas = try FakeMLKEMKAS()
+        let shares = [SymmetricKey(size: .bits256), SymmetricKey(size: .bits256)]
+        let manifest = try makeManifest([
+            kas.mlkemObject(shares[0], sid: "a"),
+            kas.ecObject(shares[1], sid: "b"),
+        ])
+        let rewrapped = try await makeClient(kas).rewrapAndUnwrapTDFShares(manifest: manifest)
+        XCTAssertEqual(rewrapped.map(\.sid), ["a", "b"])
+        XCTAssertEqual(rewrapped.map { Self.bytes($0.key) }, shares.map(Self.bytes))
+        let requests = await kas.requests
+        XCTAssertEqual(requests.map(\.clientKey), [.mlkem1024, .p256])
+        XCTAssertEqual(requests.map(\.types), [["mlkem-wrapped"], ["ec-wrapped"]])
+    }
+
+    /// A classical alternative for a share that is also ML-KEM-wrapped is not
+    /// rewrapped: that would send the share under a classical key.
+    func testClassicalAlternativeOfAnMLKEMSplitIsNotSent() async throws {
+        let kas = try FakeMLKEMKAS()
+        let dek = SymmetricKey(size: .bits256)
+        let manifest = try makeManifest([kas.ecObject(dek, sid: "s"), kas.mlkemObject(dek, sid: "s")])
+        let key = try await makeClient(kas).rewrapAndUnwrapTDF(manifest: manifest)
+        XCTAssertEqual(Self.bytes(key), Self.bytes(dek))
+        let requests = await kas.requests
+        XCTAssertEqual(requests.map(\.types), [["mlkem-wrapped"]])
+    }
+
+    func testP256ClientKeyIsRefusedForMLKEMObjectsBeforeSending() async throws {
+        let kas = try FakeMLKEMKAS()
+        let client = try makeClient(kas)
+        let manifest = try makeManifest([kas.mlkemObject(SymmetricKey(size: .bits256), sid: nil)])
+        do {
+            _ = try await client.rewrapTDF(manifest: manifest, clientPrivateKey: P256.KeyAgreement.PrivateKey())
+            XCTFail("expected mlkemSessionKeyRequired")
+        } catch KASRewrapError.mlkemSessionKeyRequired {}
+        XCTAssertThrowsError(try client.prepareRewrap(manifest: manifest, clientPrivateKey: P256.KeyAgreement.PrivateKey())) {
+            guard case KASRewrapError.mlkemSessionKeyRequired = $0 else {
+                return XCTFail("\($0)")
+            }
+        }
+        let requests = await kas.requests
+        XCTAssertTrue(requests.isEmpty)
+    }
+
+    func testBulkRewrapSplitsTheRequestBySessionKey() async throws {
+        let kas = try FakeMLKEMKAS()
+        let deks = (0 ..< 3).map { _ in SymmetricKey(size: .bits256) }
+        let outcomes = try await makeClient(kas).rewrapAndUnwrapTDFs([
+            makeManifest([kas.ecObject(deks[0], sid: nil)]),
+            makeManifest([kas.mlkemObject(deks[1], sid: nil)]),
+            makeManifest([kas.ecObject(deks[2], sid: nil)]),
+        ])
+        let opened = outcomes.map { outcome -> Data? in
+            guard case let .permitted(key) = outcome else { return nil }
+            return Self.bytes(key)
+        }
+        XCTAssertEqual(opened, deks.map(Self.bytes))
+        let requests = await kas.requests
+        XCTAssertEqual(requests.map(\.clientKey), [.mlkem1024, .p256])
+    }
+
+    // MARK: - On-device KAS
+
+    /// The owner-KAS path: prepare, verify, `TDFKAS.rewrap`, answer, share.
+    func testOnDeviceKASRewrapsForAnMLKEMClient() throws {
+        let kas = try FakeMLKEMKAS()
+        let signingKey = P256.Signing.PrivateKey()
+        let client = try KASRewrapClient(
+            configuration: OpenTDFConfiguration.forKasConnect("https://kas.example.com"),
+            oauthToken: "token", transport: kas, signingKey: signingKey,
+        )
+        let dek = SymmetricKey(size: .bits256)
+        let manifest = try makeManifest([kas.mlkemObject(dek, sid: "s")])
+        let clientKey = try MLKEM1024.PrivateKey()
+        let prepared = try client.prepareRewrap(manifest: manifest, clientPrivateKey: clientKey)
+
+        let request = try TDFKAS.verifyRewrapRequest(body: prepared.body, signingPublicKey: signingKey.publicKey)
+        guard case let .mlkem1024(receiver) = request.clientPublicKey else {
+            return XCTFail("expected an ML-KEM-1024 client key")
+        }
+        XCTAssertEqual(TDFKAS.publicKeyFingerprint(receiver), TDFKAS.publicKeyFingerprint(clientKey.publicKey))
+        let policy = try XCTUnwrap(request.policies.first)
+        let entry = try XCTUnwrap(policy.keyAccessObjects.first)
+        let wrapped = try TDFKAS.rewrap(
+            keyAccessObject: entry.keyAccessObject, policyBase64: policy.policyBase64,
+            kasPrivateKey: kas.mlkemKey, receiverPublicKey: receiver,
+        )
+        let body = try TDFKAS.mlkemRewrapResponseBody(responses: [.init(policyId: policy.policyId, results: [
+            .init(keyAccessObjectId: entry.id, status: .permit, kasWrappedKey: wrapped, error: nil, metadata: [:]),
+        ])])
+        let answer = try client.answer(
+            from: body, digest: prepared.requestTokenDigest, keyAccessObjects: prepared.keyAccessObjects,
+        )
+        let share = try answer.share(for: XCTUnwrap(answer.results.first), clientPrivateKey: clientKey)
+        XCTAssertEqual(share.sid, "s")
+        XCTAssertEqual(Self.bytes(share.key), Self.bytes(dek))
+    }
+
+    func testOnDeviceKASRefusesWhatItShouldNotRewrap() throws {
+        let kas = try FakeMLKEMKAS()
+        let receiver = try MLKEM1024.PrivateKey().publicKey
+        let dek = SymmetricKey(size: .bits256)
+        let object = try kas.mlkemObject(dek, sid: nil)
+        func rewrap(_ kao: TDFKeyAccessObject, policy: String) throws {
+            _ = try TDFKAS.rewrap(
+                keyAccessObject: kao, policyBase64: policy, kasPrivateKey: kas.mlkemKey, receiverPublicKey: receiver,
+            )
+        }
+        XCTAssertNoThrow(try rewrap(object, policy: Self.policyBase64))
+        XCTAssertThrowsError(try rewrap(object, policy: Data("{}".utf8).base64EncodedString())) {
+            XCTAssertEqual($0 as? TDFKASError, .policyBindingRefused)
+        }
+        XCTAssertThrowsError(try rewrap(kas.ecObject(dek, sid: nil), policy: Self.policyBase64)) {
+            XCTAssertEqual($0 as? TDFKASError, .unsupportedKeyAccessType("ec-wrapped"))
+        }
+        var notWrapped = object
+        notWrapped.wrappedKey = Data(count: 1638).base64EncodedString()
+        XCTAssertThrowsError(try rewrap(notWrapped, policy: Self.policyBase64)) {
+            XCTAssertEqual($0 as? TDFKASError, .keyUnwrapFailed)
+        }
+        // The P-256 KAS path never serves an ML-KEM object.
+        XCTAssertThrowsError(try TDFKAS.rewrap(
+            keyAccessObject: object, policyBase64: Self.policyBase64,
+            kasPrivateKey: kas.ecKey, receiverPublicKey: P256.KeyAgreement.PrivateKey().publicKey,
+        )) {
+            XCTAssertEqual($0 as? TDFKASError, .unsupportedKeyAccessType("mlkem-wrapped"))
+        }
+    }
+
+    // MARK: - TDF-JSON and TDF-CBOR
+
+    func testTDFJSONAndTDFCBORRoundTrip() throws {
+        let kas = try FakeMLKEMKAS()
+        let pem = TDFCrypto.mlkem1024PublicKeyPEM(kas.mlkemKey.publicKey)
+        let json = try TDFJSONBuilder().kasURL(kasURL).kasPublicKey(pem).kasKid("m1").policy(Self.policy())
+            .encrypt(plaintext: plaintext)
+        let loadedJSON = try TDFJSONLoader().load(from: json.container.serializedData())
+        let jsonKey = try openKey(loadedJSON.encryptionInformation, kas: kas)
+        XCTAssertEqual(try TDFJSONDecryptor().decrypt(container: loadedJSON, symmetricKey: jsonKey), plaintext)
+
+        let cbor = try TDFCBORBuilder().kasURL(kasURL).kasPublicKey(pem).kasKid("m1").policy(Self.policy())
+            .encrypt(plaintext: plaintext)
+        let loadedCBOR = try TDFCBORLoader().load(from: cbor.container.serializedData())
+        let cborKey = try openKey(loadedCBOR.encryptionInformation, kas: kas)
+        XCTAssertEqual(try TDFCBORDecryptor().decrypt(container: loadedCBOR, symmetricKey: cborKey), plaintext)
+    }
+
+    func testTDFCBORWritesTheDraft01EnumValue() {
+        XCTAssertEqual(TDFCBOREnums.keyAccessTypeMLKEMWrapped, 2)
+    }
+
+    func testInlineBuildersRefuseAMissingKidAndMLKEM768() throws {
+        let pem = try TDFCrypto.mlkem1024PublicKeyPEM(MLKEM1024.PrivateKey().publicKey)
+        let policy = try Self.policy()
+        XCTAssertThrowsError(try TDFJSONBuilder().kasURL(kasURL).kasPublicKey(pem).policy(policy).encrypt(plaintext: plaintext)) {
+            XCTAssertEqual($0 as? TDFEncryptError, .mlkemKasRequiresKeyID)
+        }
+        XCTAssertThrowsError(
+            try TDFCBORBuilder().kasURL(kasURL).kasPublicKey(MLKEMKeyWrapTests.mlkem768PEM()).kasKid("m1").policy(policy)
+                .encrypt(plaintext: plaintext),
+        ) {
+            guard case TDFCryptoError.invalidMLKEMPublicKey = $0 else {
+                return XCTFail("\($0)")
+            }
+        }
+    }
+
+    // MARK: - Public key fetch
+
+    func testFetchRefusesAKASThatAnswersWithAnotherKey() async throws {
+        let kas = try FakeMLKEMKAS()
+        let fetched = try await makeClient(kas).fetchKasMLKEM1024PublicKey()
+        XCTAssertEqual(fetched.kid, "m1")
+        XCTAssertEqual(fetched.key.rawRepresentation, kas.mlkemKey.publicKey.rawRepresentation)
+
+        let downgrading = try FakeMLKEMKAS(publicKeyPEM: P256.KeyAgreement.PrivateKey().publicKey.pemRepresentation)
+        do {
+            _ = try await makeClient(downgrading).fetchKasMLKEM1024PublicKey()
+            XCTFail("expected keyFetchFailed")
+        } catch KASRewrapError.keyFetchFailed {}
+    }
+
+    // MARK: - Helpers
+
+    static let policyJSON = Data(#"{"uuid":"u","body":{"dataAttributes":[],"dissem":[]}}"#.utf8)
+    static let policyBase64 = policyJSON.base64EncodedString()
+
+    private static func policy() throws -> TDFPolicy {
+        try TDFPolicy(json: policyJSON)
+    }
+
+    static func bytes(_ key: SymmetricKey) -> Data {
+        key.withUnsafeBytes { Data($0) }
+    }
+
+    private func configuration(_ kas: FakeMLKEMKAS) throws -> TDFEncryptionConfiguration {
+        try TDFEncryptionConfiguration(
+            kas: TDFKasInfo(
+                url: kasURL, publicKeyPEM: TDFCrypto.mlkem1024PublicKeyPEM(kas.mlkemKey.publicKey),
+                kid: "m1", keyType: .mlkem1024,
+            ),
+            policy: Self.policy(),
+        )
+    }
+
+    private func makeClient(_ kas: FakeMLKEMKAS) throws -> KASRewrapClient {
+        try KASRewrapClient(
+            configuration: OpenTDFConfiguration.forKasConnect("https://kas.example.com"),
+            oauthToken: "token", transport: kas,
+        )
+    }
+
+    private func openKey(_ info: TDFEncryptionInformation, kas: FakeMLKEMKAS) throws -> SymmetricKey {
+        let kao = try XCTUnwrap(info.keyAccess.first)
+        XCTAssertEqual(kao.type, .mlkemWrapped)
+        XCTAssertEqual(kao.kid, "m1")
+        XCTAssertNil(kao.ephemeralPublicKey)
+        return try TDFCrypto.unwrapSymmetricKeyWithMLKEM1024(
+            privateKey: kas.mlkemKey, wrappedKey: XCTUnwrap(Data(base64Encoded: kao.wrappedKey)),
+        )
+    }
+
+    private func makeManifest(_ keyAccess: [TDFKeyAccessObject]) -> TDFManifest {
+        TDFManifest(
+            schemaVersion: "4.3.0",
+            payload: TDFPayloadDescriptor(type: .reference, url: "0.payload", protocolValue: .zip, isEncrypted: true),
+            encryptionInformation: TDFEncryptionInformation(
+                type: .split, keyAccess: keyAccess,
+                method: TDFMethodDescriptor(algorithm: "AES-256-GCM", iv: "", isStreamable: true),
+                policy: Self.policyBase64,
+            ),
+        )
+    }
+}
+
+/// A KAS with an ML-KEM-1024 and a P-256 key, refusing what arks refuses: an
+/// object under the wrong kind of client key. Its ML-KEM side is written from
+/// the definition, not with the library's envelope code.
+actor FakeMLKEMKAS: KASRewrapTransport {
+    /// The answer shapes a client must read.
+    enum Reply: CaseIterable {
+        /// arks and opentdf-platform: `kasWrappedKey`, empty `sessionPublicKey`.
+        case kasWrappedKey
+        /// The draft's field name, with `sessionPublicKey` left out.
+        case entityWrappedKeyWithoutSessionKey
+    }
+
+    enum ClientKey: Equatable {
+        case mlkem1024
+        case p256
+    }
+
+    struct Request {
+        let clientKey: ClientKey
+        let types: [String]
+        let algorithm: String?
+    }
+
+    nonisolated let mlkemKey: MLKEM1024.PrivateKey
+    nonisolated let ecKey = P256.KeyAgreement.PrivateKey()
+    private let reply: Reply
+    private let publicKeyPEM: String
+    private(set) var requests: [Request] = []
+
+    init(reply: Reply = .kasWrappedKey, publicKeyPEM: String? = nil) throws {
+        mlkemKey = try MLKEM1024.PrivateKey()
+        self.reply = reply
+        self.publicKeyPEM = publicKeyPEM ?? TDFCrypto.mlkem1024PublicKeyPEM(mlkemKey.publicKey)
+    }
+
+    nonisolated func mlkemObject(_ key: SymmetricKey, sid: String?) throws -> TDFKeyAccessObject {
+        try TDFKeyAccessObject(
+            type: .mlkemWrapped, url: "https://kas.example.com/kas", protocolValue: .kas,
+            wrappedKey: Self.seal(MLKEMRewrapTests.bytes(key), to: mlkemKey.publicKey).base64EncodedString(),
+            policyBinding: TDFCrypto.policyBinding(policy: MLKEMRewrapTests.policyJSON, symmetricKey: key),
+            kid: "m1", sid: sid,
+        )
+    }
+
+    nonisolated func ecObject(_ key: SymmetricKey, sid: String?) throws -> TDFKeyAccessObject {
+        let wrapped = try TDFCrypto.wrapSymmetricKeyWithECForKAS(
+            publicKeyPEM: ecKey.publicKey.pemRepresentation, symmetricKey: key,
+        )
+        return TDFKeyAccessObject(
+            type: .ecWrapped, url: "https://kas.example.com/kas", protocolValue: .kas, wrappedKey: wrapped.wrappedKey,
+            policyBinding: TDFCrypto.policyBinding(policy: MLKEMRewrapTests.policyJSON, symmetricKey: key),
+            kid: "e1", sid: sid, ephemeralPublicKey: wrapped.ephemeralPublicKeyPEM,
+        )
+    }
+
+    func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+        if request.url!.path.hasSuffix("/PublicKey") {
+            let body = try JSONSerialization.jsonObject(with: request.httpBody ?? Data()) as? [String: String]
+            XCTAssertEqual(body?["algorithm"], "mlkem:1024")
+            return try (JSONSerialization.data(withJSONObject: ["publicKey": publicKeyPEM, "kid": "m1"]), response)
+        }
+        return try (rewrap(request.httpBody ?? Data()), response)
+    }
+
+    private func rewrap(_ httpBody: Data) throws -> Data {
+        let envelope = try XCTUnwrap(JSONSerialization.jsonObject(with: httpBody) as? [String: String])
+        let token = try XCTUnwrap(envelope["signed_request_token"]).split(separator: ".")
+        let claims = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(Data(base64URLEncoded: token[1]))) as? [String: Any])
+        let body = try JSONDecoder().decode(
+            KASRewrapClient.StandardUnsignedRewrapRequest.self, from: Data(XCTUnwrap(claims["requestBody"] as? String).utf8),
+        )
+        let mlkemClient = try? TDFCrypto.loadMLKEM1024PublicKey(fromPEM: body.clientPublicKey)
+        let ecClient = try? P256.KeyAgreement.PublicKey(pemRepresentation: body.clientPublicKey)
+        requests.append(Request(
+            clientKey: mlkemClient != nil ? .mlkem1024 : .p256,
+            types: body.requests.flatMap { $0.keyAccessObjects.compactMap(\.keyAccessObject.keyType) },
+            algorithm: body.requests.first?.algorithm,
+        ))
+
+        let sessionKey = P256.KeyAgreement.PrivateKey()
+        let responses: [[String: Any]] = try body.requests.map { request in
+            let results: [[String: Any]] = try request.keyAccessObjects.map { wrapper in
+                let object = wrapper.keyAccessObject
+                let wrapped = try XCTUnwrap(Data(base64Encoded: object.wrappedKey))
+                let rewrapped: Data
+                if let mlkemClient {
+                    XCTAssertEqual(object.keyType, "mlkem-wrapped", "an ML-KEM client key only serves ML-KEM objects")
+                    XCTAssertEqual(object.kid, "m1")
+                    rewrapped = try Self.seal(open(wrapped), to: mlkemClient)
+                } else {
+                    XCTAssertEqual(object.keyType, "ec-wrapped", "a P-256 client key never gets an ML-KEM object")
+                    let ephemeral = try P256.KeyAgreement.PublicKey(pemRepresentation: XCTUnwrap(object.ephemeralPublicKey))
+                    let share = try AES.GCM.open(
+                        AES.GCM.SealedBox(combined: wrapped), using: TDFCrypto.deriveKASWrapKey(ecKey, ephemeral),
+                    )
+                    rewrapped = try XCTUnwrap(AES.GCM.seal(
+                        share, using: TDFCrypto.deriveKASWrapKey(sessionKey, XCTUnwrap(ecClient)),
+                    ).combined)
+                }
+                let field = reply == .kasWrappedKey ? "kasWrappedKey" : "entityWrappedKey"
+                return ["keyAccessObjectId": wrapper.keyAccessObjectId, "status": "permit", field: rewrapped.base64EncodedString()]
+            }
+            return ["policyId": request.policy.id, "results": results]
+        }
+        var answer: [String: Any] = ["responses": responses]
+        if mlkemClient == nil {
+            answer["sessionPublicKey"] = sessionKey.publicKey.pemRepresentation
+        } else if reply == .kasWrappedKey {
+            answer["sessionPublicKey"] = ""
+        }
+        return try JSONSerialization.data(withJSONObject: answer)
+    }
+
+    /// `SEQUENCE { [0] c, [1] nonce ‖ AES-256-GCM(K, key) ‖ tag }` with K used as is.
+    private static func seal(_ key: Data, to publicKey: MLKEM1024.PublicKey) throws -> Data {
+        let kem = try publicKey.encapsulate()
+        let sealed = try XCTUnwrap(AES.GCM.seal(key, using: kem.sharedSecret).combined)
+        return Data([0x30, 0x82, 0x06, 0x62, 0x80, 0x82, 0x06, 0x20]) + kem.encapsulated + Data([0x81, 0x3C]) + sealed
+    }
+
+    private func open(_ envelope: Data) throws -> Data {
+        XCTAssertEqual(envelope.count, 1638)
+        let secret = try mlkemKey.decapsulate(envelope[8 ..< 1576])
+        return try AES.GCM.open(AES.GCM.SealedBox(combined: envelope[1578...]), using: secret)
+    }
+}

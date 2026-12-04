@@ -23,7 +23,10 @@ final class KASRewrapPendingTests: XCTestCase {
         XCTAssertEqual(request.requestToken, prepared.requestToken)
         XCTAssertEqual(request.expiresAt, prepared.expiresAt)
         XCTAssertEqual(Int(prepared.expiresAt.timeIntervalSince1970), Int(expiresAt.timeIntervalSince1970))
-        XCTAssertEqual(request.clientPublicKey.x963Representation, clientKey.publicKey.x963Representation)
+        guard case let .p256(sentKey) = request.clientPublicKey else {
+            return XCTFail("expected a P-256 client key")
+        }
+        XCTAssertEqual(sentKey.x963Representation, clientKey.publicKey.x963Representation)
     }
 
     func testPolicyForwardedVerbatim() throws {

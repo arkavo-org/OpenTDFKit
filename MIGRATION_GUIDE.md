@@ -2,6 +2,26 @@
 
 This guide covers breaking changes across all OpenTDFKit versions.
 
+## v6.0.0 - ML-KEM-1024 content keys and OS 26 (unreleased)
+
+**What changed:** OpenTDFKit can wrap content keys to a KAS's ML-KEM-1024 key (`mlkem:1024`, CNSA 2.0) and rewrap them with an ML-KEM-1024 session key, in the opentdf-platform and opentdf-rs `mlkem-wrapped` format. There is no hybrid mode, and NanoTDF is unchanged.
+
+- **Minimum OS is now macOS 26, iOS 26, tvOS 26, watchOS 26 and visionOS 26**, for CryptoKit's ML-KEM-1024.
+- `TDFKasInfo(keyType: .mlkem1024)` writes an `mlkem-wrapped` key access object; it needs a `kid` and AES-256. `KASRewrapClient.fetchKasMLKEM1024PublicKey()` gets the KAS's key. The default is still `.rsa`.
+- `TDFJSONBuilder` and `TDFCBORBuilder` write `mlkem-wrapped` when given an ML-KEM-1024 KAS key, with a `kid`; an EC key behaves as before.
+- `rewrapAndUnwrapTDF`, `rewrapAndUnwrapTDFShares` and `rewrapAndUnwrapTDFs` pick the session key from the key access objects. A mix of ML-KEM and other objects makes two requests, and a split that has an `mlkem-wrapped` object is never rewrapped under a P-256 key.
+- `rewrapTDF`, `prepareRewrap`, `rewrap` and `RewrapAnswer.share` have forms that take an `MLKEM1024.PrivateKey`. They sign with the client's init `signingKey`.
+- On-device KAS: `TDFKAS.rewrap`, `unwrap` and `publicKeyFingerprint` have ML-KEM-1024 forms, and `TDFKAS.mlkemRewrapResponseBody(responses:)` builds the answer.
+- `OpenTDFKitCLI`: `XT_WITH_MLKEM=true` makes `tdf` encrypt write `mlkem-wrapped`.
+
+### Migration Steps
+
+- Raise your deployment targets to the 26 releases.
+- `TDFKAS.RewrapRequest.clientPublicKey` is now the enum `TDFKAS.ClientPublicKey`: switch on `.p256(key)` and `.mlkem1024(key)`.
+- The P-256 forms of `rewrapTDF`, `prepareRewrap` and `rewrap` throw `KASRewrapError.mlkemSessionKeyRequired` for a manifest with an `mlkem-wrapped` object at this KAS. Use the ML-KEM form.
+- TDF-CBOR key access type 2 is now `mlkem-wrapped` (draft-01); it was `remoteWrapped`, which no OpenTDFKit builder wrote and which can no longer be encoded. `TDFCBOREnums.keyAccessTypeRemoteWrapped` is now `keyAccessTypeMLKEMWrapped`.
+- If you match exhaustively on `TDFKasInfo.KeyType`, `KASRewrapClient.RewrapAlgorithm`, `TDFEncryptError`, `TDFCryptoError` or `KASRewrapError`, add the new cases.
+
 ## v5.2.0 - KAS-side EC rewrap and `ec-wrapped` encryption
 
 **What changed:** additive, except that key access object matching is now path-aware (see below) and `KASRewrapError` has new cases.
@@ -342,10 +362,11 @@ let integrity = TDFIntegrityInformation.minimal
 ## Platform Compatibility
 
 All new features work on:
-- macOS 14.0+
-- iOS 18.0+
-- watchOS 11.0+
-- tvOS 18.0+
+- macOS 26.0+
+- iOS 26.0+
+- watchOS 26.0+
+- tvOS 26.0+
+- visionOS 26.0+
 
 File operations (`buildArchiveToFile`) use standard `FileHandle` and `FileManager` APIs available on all platforms.
 

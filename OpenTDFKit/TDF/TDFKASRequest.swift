@@ -13,6 +13,24 @@ public extension TDFKAS {
         "clientPublicKey", "requests", "keyAccess", "policy", "algorithm", "schemaVersion",
     ]
 
+    /// The key a client asks for its shares to be rewrapped to.
+    enum ClientPublicKey: Sendable {
+        /// For `ec-wrapped` key access objects.
+        case p256(P256.KeyAgreement.PublicKey)
+        /// For `mlkem-wrapped` key access objects.
+        case mlkem1024(MLKEM1024.PublicKey)
+
+        init?(pem: String) {
+            if let key = try? parseEphemeralPublicKey(pem) {
+                self = .p256(key)
+            } else if let key = try? TDFCrypto.loadMLKEM1024PublicKey(fromPEM: pem) {
+                self = .mlkem1024(key)
+            } else {
+                return nil
+            }
+        }
+    }
+
     /// A Rewrap request whose signed request token verified.
     struct RewrapRequest: Sendable {
         /// The compact JWT as received.
@@ -24,7 +42,7 @@ public extension TDFKAS {
         /// own clock, and can still answer an expired request with a signed denial.
         public let expiresAt: Date
         /// The key the KAS rewraps each permitted share to.
-        public let clientPublicKey: P256.KeyAgreement.PublicKey
+        public let clientPublicKey: ClientPublicKey
         public let policies: [Policy]
         /// Top-level `requestBody` members other than the standard ones, by name,
         /// each re-serialized as JSON with sorted keys and unescaped slashes:
@@ -56,7 +74,7 @@ public extension TDFKAS {
     /// verifies over `header.payload` as received; the claims hold a string
     /// `requestBody`, a numeric `exp` and, if present, a numeric `iat`; no JSON
     /// object anywhere repeats a member name; and `requestBody` holds a PEM P-256
-    /// `clientPublicKey` and a non-empty `requests` array, each with
+    /// or ML-KEM-1024 `clientPublicKey` and a non-empty `requests` array, each with
     /// `policy.id`, a base64 `policy.body` and non-empty key access objects.
     /// The token's `exp` is returned, not enforced.
     /// - Throws: `TDFKASError.requestTooLarge`, `.malformedRewrapRequest`,
@@ -114,7 +132,7 @@ public extension TDFKAS {
             throw TDFKASError.malformedRewrapRequest("requestBody")
         }
         guard let clientPEM = requestBody["clientPublicKey"] as? String,
-              let clientPublicKey = try? parseEphemeralPublicKey(clientPEM)
+              let clientPublicKey = ClientPublicKey(pem: clientPEM)
         else {
             throw TDFKASError.malformedRewrapRequest("clientPublicKey")
         }

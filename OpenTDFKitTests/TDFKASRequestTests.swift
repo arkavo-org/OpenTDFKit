@@ -20,7 +20,10 @@ final class TDFKASRequestTests: XCTestCase {
         XCTAssertEqual(request.requestTokenDigest, TDFKAS.requestTokenDigest(token))
         XCTAssertEqual(request.expiresAt, Date(timeIntervalSince1970: TimeInterval(now + 900)))
         XCTAssertEqual(request.issuedAt, Date(timeIntervalSince1970: TimeInterval(now)))
-        XCTAssertEqual(request.clientPublicKey.x963Representation, clientKey.publicKey.x963Representation)
+        guard case let .p256(sentKey) = request.clientPublicKey else {
+            return XCTFail("expected a P-256 client key")
+        }
+        XCTAssertEqual(sentKey.x963Representation, clientKey.publicKey.x963Representation)
         XCTAssertEqual(request.policies.count, 1)
         let policy = try XCTUnwrap(request.policies.first)
         XCTAssertEqual(policy.policyId, "policy")

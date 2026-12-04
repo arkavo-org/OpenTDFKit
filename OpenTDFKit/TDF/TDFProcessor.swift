@@ -9,6 +9,9 @@ public struct TDFKasInfo: Sendable {
         /// EC P-256: an `ec-wrapped` key access object in the go SDK /
         /// opentdf-platform scheme. Needs a `kid` and AES-256.
         case ecP256
+        /// ML-KEM-1024 (`mlkem:1024`, CNSA 2.0): an `mlkem-wrapped` key access
+        /// object. Needs a `kid` and AES-256.
+        case mlkem1024
     }
 
     public let url: URL
@@ -421,10 +424,10 @@ public struct TDFEncryptor {
 
     /// Refuses a configuration no KAS could rewrap, before the input is read or
     /// anything is written: the KAS public key must load as its declared
-    /// `keyType` (a `TDFCryptoError` otherwise), and an `.ecP256` KAS needs a
-    /// `kid` (the platform finds EC keys by `kid` alone) and AES-256 (the go SDK
-    /// only reconstructs a 32-byte key, and `TDFKAS.rewrap` only accepts
-    /// 32-byte shares).
+    /// `keyType` (a `TDFCryptoError` otherwise), and an `.ecP256` or `.mlkem1024`
+    /// KAS needs a `kid` (the platform finds these keys by `kid` alone) and
+    /// AES-256 (the go SDK only reconstructs a 32-byte key, and `TDFKAS.rewrap`
+    /// only accepts 32-byte shares).
     private func validate(_ configuration: TDFEncryptionConfiguration) throws {
         let kas = configuration.kas
         switch kas.keyType {
@@ -438,12 +441,18 @@ public struct TDFEncryptor {
             guard configuration.keySize == .bits256 else {
                 throw TDFEncryptError.ecKasRequiresAES256
             }
+        case .mlkem1024:
+            _ = try TDFCrypto.loadMLKEM1024PublicKey(fromPEM: kas.publicKeyPEM)
+            try TDFEncryptError.requireMLKEMKeyID(kas.kid)
+            guard configuration.keySize == .bits256 else {
+                throw TDFEncryptError.mlkemKasRequiresAES256
+            }
         }
     }
 
     /// Wraps the DEK to the KAS and binds the policy (spec form) into one key
-    /// access object: `wrapped` (RSA-OAEP) or `ec-wrapped` (the go SDK scheme,
-    /// PEM ephemeral key) by `kas.keyType`.
+    /// access object: `wrapped` (RSA-OAEP), `ec-wrapped` (the go SDK scheme, PEM
+    /// ephemeral key) or `mlkem-wrapped` by `kas.keyType`.
     private func makeKeyAccessObject(
         kas: TDFKasInfo,
         policy: TDFPolicy,
@@ -463,6 +472,13 @@ public struct TDFEncryptor {
             type = .ecWrapped
             wrappedKey = wrapped.wrappedKey
             ephemeralPublicKey = wrapped.ephemeralPublicKeyPEM
+        case .mlkem1024:
+            type = .mlkemWrapped
+            wrappedKey = try TDFCrypto.wrapSymmetricKeyWithMLKEM1024(
+                publicKey: TDFCrypto.loadMLKEM1024PublicKey(fromPEM: kas.publicKeyPEM),
+                symmetricKey: symmetricKey,
+            ).base64EncodedString()
+            ephemeralPublicKey = nil
         }
         return TDFKeyAccessObject(
             type: type,
@@ -1218,6 +1234,16 @@ public enum TDFEncryptError: Error, CustomStringConvertible, Equatable {
     case ecKasRequiresKeyID
     /// An `.ecP256` KAS with a key size other than AES-256.
     case ecKasRequiresAES256
+    /// An ML-KEM-1024 KAS key has no `kid`; a KAS refuses `mlkem-wrapped` without one.
+    case mlkemKasRequiresKeyID
+    /// An ML-KEM-1024 KAS key with a key size other than AES-256.
+    case mlkemKasRequiresAES256
+
+    static func requireMLKEMKeyID(_ kid: String?) throws {
+        guard let kid, !kid.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw TDFEncryptError.mlkemKasRequiresKeyID
+        }
+    }
 
     public var description: String {
         switch self {
@@ -1225,6 +1251,10 @@ public enum TDFEncryptError: Error, CustomStringConvertible, Equatable {
             "An EC P-256 KAS needs a key ID (kid); a KAS finds EC keys by kid"
         case .ecKasRequiresAES256:
             "An EC P-256 KAS needs AES-256; other OpenTDF SDKs only read a 32-byte key"
+        case .mlkemKasRequiresKeyID:
+            "An ML-KEM-1024 KAS needs a key ID (kid); a KAS finds ML-KEM keys by kid"
+        case .mlkemKasRequiresAES256:
+            "An ML-KEM-1024 KAS needs AES-256"
         }
     }
 }

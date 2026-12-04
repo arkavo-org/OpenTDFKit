@@ -1,0 +1,47 @@
+import CryptoKit
+import Foundation
+@testable import OpenTDFKit
+
+/// ML-KEM-1024 `mlkem-wrapped` vectors, copied verbatim from opentdf-rs
+/// `tests/data/mlkem_interop_vectors.json` (arkavo-org/opentdf-rs#130).
+///
+/// `rust_wrapped_key_b64` is an envelope opentdf-crypto made for the key in
+/// `go_private_key_pem`, which is a PKCS#8 seed made with Go `crypto/mlkem`.
+/// opentdf-rs's other vectors need its expanded private key form, which
+/// CryptoKit cannot import. Test keys only.
+struct MLKEMInteropFixture: Decodable {
+    let dekHex: String
+    let goPrivateKeyPEM: String
+    let goPublicKeyPEM: String
+    let rustPublicKeyPEM: String
+    let rustWrappedKeyB64: String
+
+    private enum CodingKeys: String, CodingKey {
+        case dekHex = "dek_hex"
+        case goPrivateKeyPEM = "go_private_key_pem"
+        case goPublicKeyPEM = "go_public_key_pem"
+        case rustPublicKeyPEM = "rust_public_key_pem"
+        case rustWrappedKeyB64 = "rust_wrapped_key_b64"
+    }
+
+    static func load() throws -> MLKEMInteropFixture {
+        try JSONDecoder().decode(MLKEMInteropFixture.self, from: Data(json.utf8))
+    }
+
+    /// The seed `d || z`: the last 64 bytes of the PKCS#8 body, tagged `[0]`.
+    func goPrivateKey() throws -> MLKEM1024.PrivateKey {
+        let body = goPrivateKeyPEM.split(separator: "\n").filter { !$0.hasPrefix("-----") }.joined()
+        let der = Data(base64Encoded: body) ?? Data()
+        return try MLKEM1024.PrivateKey(seedRepresentation: der.suffix(64), publicKey: nil)
+    }
+
+    static let json = #"""
+    {
+      "dek_hex": "08921e014ccf7f59218f88d20c1efdffb1f73d0df404f67fd149ad663736247e",
+      "go_private_key_pem": "-----BEGIN PRIVATE KEY-----\nMFQCAQAwCwYJYIZIAWUDBAQDBEKAQEAGECCTN+Hl8ZOr0ktgnxURYICRiQyt6u/5\nf2odMorw1gXbcyjUuuFM4hwc+wzNPjiCPmNVroNXJd1rPyp8W3g=\n-----END PRIVATE KEY-----\n",
+      "go_public_key_pem": "-----BEGIN PUBLIC KEY-----\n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\nFfk5s1IJ\n-----END PUBLIC KEY-----\n",
+      "rust_public_key_pem": "-----BEGIN PUBLIC KEY-----\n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\npyZ1Y1kW\n-----END PUBLIC KEY-----\n",
+      "rust_wrapped_key_b64": "MIIGYoCCBiBYm59Q2jMorw6eVjDdXH2oCyMYjSOO18/mvOsRleOrydzAtGg8uwMlCGldN4kCjOq8upLL3E2vYw9yX8QZD8I6tQUquG1CGaQgWL6gbHbPM+Y9ihOg23aZGj/egjNLgUXvM3R3EFCaZ/fnwBMw+ZjZnYwAjc2Mqo5AWbWHe5uKRygHWQkNI483MHtXu8XAnyDDa/yDf/fjgHR6jGOo0Z31g2u4MD2SV5vugJpZkMEPXX+p6f+qD0jPvEZWXWJXiQqg04ji+Fv75/sox/MQb47NB4G4Pwe8y6ydb9QtLmWUlmaKo33j+eLphVRvU9Mw1q8aWAkRFtIQSey0jBAONZHHZNnY2Xuz5uI539Wh86CyRx10lbaIzUkW3RxVQApzq/ZvEmvjwEFc3XzIrLbaKHt6JQHvWYH0EgFSRW9FEOg0gvjkCL1AbjG0QlQ92Bm/hoh5PxHEnT2kG8hq96J0CgawIS2RbZ4HxXwMmNCB31AQsQ1/wfRwW9/t2a4zGhkZ4m3R91QXl0lKOcbvQf7Cse3CbSAJAkP9JG/L+qM0/AV5AFX+ZTh2yJEpjzYgLpQklWIgUQRBxignIuFzO5mqT/NDBedZdKUAoe9m8lfj799trf2WuW+da2E3nNQtPTXmnRpvg727zpuZyPlP773kgfKVCQBnR/yBoVmwIShB15eaFehJsnWPTrSD+iZ7oZNQqhfvfzBx11o+GVA2onPXXleGOm2cayZCP1U7lU0Ayi2gLt8mQOb2Dm/Tbb2bP2CkLLD8JQ7D866M9nmFkz8IsoR61qS4C7HJTfYik39qnWoqkdTST4T3/gwLKkKtETemOusbO5Fnla8FWNnXVhUmBJcpFC1XpNmFD4N5JM8BaPBbjqQOTtIhZX7feuOLFgEjLApi19mfOHHusIwT3uQdlfWznMtX0GEmITQQAexuWsCB7KZl+Zvl7YZu6p8Opx+hsPTDUgObui74GYpbZa+tQx7AgQRAGYo5HMl2BBayhvfWIvPbCtXzoCOzFyN0EofIeF/3djtkgwceB+mDVTBsTC/X6TR0MvntzlnAAxzxU9bd1f5p9qJqHSBdKR7IAu7cFh4Z1GI8H7+K4csmrlZzRrY993CqOobb6HveWbOz1J+dzbiwF92/zNw1Hplr3g51eJQV2PxfAhYW6cQGxdvAusDw7CJPXqTbZcuDHl82VwmP2D6fpBIg4vIlnrwAcRu6Gjby1qzK3v7vYtjTo3u2Wzs2uwSE75mH3JBJdbHdYUzlrB1Fzb++0mDdi2CB+aVjHFpZfHlKptdrHlk5y7dwnCfob5M3Ye1G71AeUXHHdlv2Ruz7Eq6ddd/jIndYhYIS4maUu+TWiEVI7v0uM8noo5EbnDYJUlztzbpvPVIw+mH3u17+vkYWR7rZolnsEQaxD28yNDuo3FnFS8gn6McPrN7YGXB8ib9pQ9SNMc0H2yLyXp/dOUquZ6/6UYpnx9rujz/AbP9nQxcwVrSn7zBBppcdmA5Xsh9ymwjIqB5tMdkbGuqmIRLqa7Rn1b0KyfQUG8VxWaOW8cntjy8QYd2i4IVh9nXm1kBzVykbGPtS/eSPOKlIi10ovRs6RaN+C+qFFnWz3EaaRUDqJ2egoCsGC38y3xdXIvaKjUBVk8PlW4+wKdjFjmW5aGwlU7ZMXcP66xP9SLZcm00wpHe4mf9+Fvecw+vGXddO9AAFNWtiJerpCoZxnYtffUNtLejJFQAJMImIRO37BmPLuVTEa2bZDbr3TB+BNfKBdph2RUwwdKsfeWdL6FbfimEHHqOmdoPCXxiW0574UqgiTVO3HASijvqkI9esEMKJdDNfCVE5vZG2xfDArWoKnbW7LrBrqnA4WZR4gAgoH9pDZTRqETrSdJGLmMqOlnlyvp0uysGXGY6VlOFP0GrsLSCyU8e6T5VfrXdTx8et0LuTkSoQQWOW5JSNWDulhimZXTL0BrhJKX6dWiBEHOHKclls/JQ0OuioddhkR4MGRpQxgxa18cfFPpNyDXcKvFdGgerHdS7KNqjmZFl9rQ4plB61Je50fvUpBhIeImZQyik2+jAQCOEN8lqgM9ITIHgusyQLGttpvTzpH4E8nK9gykSFwSEhovwxqnVqsYRI5z+M+Y5No8ZZRV3S0pBQAj6YiK4NkFiIeXZzBwMNmmZSV5xUPDBZMHLY"
+    }
+    """#
+}

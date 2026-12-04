@@ -610,6 +610,13 @@ enum Commands {
         return (result.compressedKey, result.kid)
     }
 
+    static func fetchKASMLKEM1024PublicKey(kasURL: URL, token: String) async throws -> (pem: String, kid: String?) {
+        let configuration = await resolveConfiguration(kasURL: kasURL, token: token)
+        let client = try KASRewrapClient(configuration: configuration, oauthToken: token)
+        let result = try await client.fetchKasMLKEM1024PublicKey()
+        return (result.pem, result.kid)
+    }
+
     /// Verify and parse a NanoTDF file using OpenTDFKit's parser
     static func verifyNanoTDF(data: Data, filename: String) throws {
         print("NanoTDF Verification Report")

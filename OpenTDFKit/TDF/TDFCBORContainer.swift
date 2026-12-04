@@ -65,7 +65,9 @@ public struct TDFCBORBuilder: Sendable {
         return copy
     }
 
-    /// Set the KAS public key PEM
+    /// Set the KAS public key PEM. An ML-KEM-1024 key (the CNSA 2.0 path for new
+    /// content) gives an `mlkem-wrapped` key access object and needs `kasKid`; an
+    /// EC P-256 key gives the legacy EC wrap. ML-KEM-768 is refused.
     public func kasPublicKey(_ pem: String) -> TDFCBORBuilder {
         var copy = self
         copy.kasPublicKeyPEM = pem
@@ -127,18 +129,6 @@ public struct TDFCBORBuilder: Sendable {
         payloadData.append(ciphertext)
         payloadData.append(tag)
 
-        // Wrap the symmetric key using EC (ECDH + HKDF + AES-GCM)
-        let ecWrapped = try TDFCrypto.wrapSymmetricKeyWithEC(
-            publicKeyPEM: kasPublicKeyPEM,
-            symmetricKey: symmetricKey,
-        )
-
-        // Create policy binding
-        let policyBinding = TDFCrypto.policyBinding(
-            policy: policy.json,
-            symmetricKey: symmetricKey,
-        )
-
         // OpenTDF GMAC = AES-GCM tag (last 16 bytes of encrypted segment)
         let segmentSignature = try TDFCrypto.segmentSignatureGMAC(encryptedSegment: payloadData)
         let rootSignature = TDFCrypto.segmentSignature(
@@ -146,18 +136,13 @@ public struct TDFCBORBuilder: Sendable {
             symmetricKey: symmetricKey,
         )
 
-        // Create key access object with EC ephemeral public key
-        let keyAccessObject = TDFKeyAccessObject(
-            type: .ecWrapped,
-            url: kasURL.absoluteString,
-            protocolValue: .kas,
-            wrappedKey: ecWrapped.wrappedKey,
-            policyBinding: policyBinding,
-            encryptedMetadata: nil,
+        // Wrap the symmetric key to the KAS and bind the policy
+        let keyAccessObject = try TDFCrypto.inlineContainerKeyAccessObject(
+            kasURL: kasURL,
+            kasPublicKeyPEM: kasPublicKeyPEM,
             kid: kasKid,
-            sid: nil,
-            schemaVersion: "1.0",
-            ephemeralPublicKey: ecWrapped.ephemeralPublicKey,
+            policy: policy,
+            symmetricKey: symmetricKey,
         )
 
         // Create integrity information

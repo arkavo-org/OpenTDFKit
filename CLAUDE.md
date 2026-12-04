@@ -5,8 +5,8 @@ OpenTDFKit is a Swift implementation of the OpenTDF (Trusted Data Format) specif
 ## Prerequisites
 
 - Swift 6.0 or later
-- Xcode 16.0 or later
-- macOS 14.0+ for development
+- Xcode 26.0 or later
+- macOS 26.0+ for development
 
 ## Installation
 
@@ -143,6 +143,7 @@ export PLATFORMURL=http://localhost:8080
 # Optional xtest parameters
 export XT_WITH_ECDSA_BINDING=true
 export XT_WITH_ECWRAP=true          # tdf: wrap to the KAS EC P-256 key (ec-wrapped)
+export XT_WITH_MLKEM=true           # tdf: wrap to the KAS ML-KEM-1024 key (mlkem-wrapped); not with ECWRAP
 export XT_WITH_PLAINTEXT_POLICY=true
 export XT_WITH_ATTRIBUTES="attr1,attr2"
 export XT_WITH_MIME_TYPE="application/pdf"
@@ -217,13 +218,15 @@ OpenTDFKit is composed of several key components that work together to implement
 
 - **KASDiscovery**: ConnectRPC/well-known discovery support. Provides `OpenTDFConfiguration`/`KasConfig`/`IdpConfig` Codable types, `KasEndpoints` resolution (Connect-preferred, REST-fallback) with HTTPS/SSRF URL validation, Connect error-envelope parsing, and `fetchWellKnown` for `/.well-known/opentdf-configuration`.
 
+- **ML-KEM-1024 (`mlkem-wrapped`, CNSA 2.0)**: `TDFCrypto+MLKEM` is the wrap (the KEM secret is the AES-256-GCM key, no KDF; a fixed 1,638-byte DER envelope), `KASRewrapClient+MLKEM` the client and `TDFKAS+MLKEM` the on-device KAS. An `mlkem-wrapped` object is only ever rewrapped to an ML-KEM-1024 client key, never P-256 or RSA; `partitionBySessionKey` splits requests and drops classical alternatives of an ML-KEM split. ML-KEM-768 is refused. `scripts/interop/mlkem` is an opentdf-rs KAS for the interop test.
+
 ### TDF (Archive Envelope) Components
 
 - **TDFManifest**: Complete OpenTDF schema data structures for TDF (Archive Envelope) v1.0.0. Includes manifest, payload descriptor, encryption information, key access objects, and integrity information with proper Codable conformance.
 
 - **TDFCrypto**: RSA and AES cryptographic operations for TDF (Archive Envelope). Implements RSA-2048+ key wrapping with OAEP padding, AES-256-GCM encryption, HMAC-SHA256 for integrity and policy binding. Includes key size validation (minimum 2048 bits). Two EC wraps: `wrapSymmetricKeyWithECForKAS` is the go SDK / platform `ec-wrapped` scheme (HKDF salt `SHA256("TDF")`, PEM ephemeral key) that a KAS rewraps; `wrapSymmetricKeyWithEC` is the TDF-JSON / TDF-CBOR draft scheme (empty salt, compressed SEC1) and is not interchangeable.
 
-- **TDFProcessor**: High-level encryption and decryption operations. Handles symmetric key generation, key wrapping, policy binding, segment signatures, and multi-KAS key reconstruction via XOR. Supports both offline decryption (with symmetric key) and KAS rewrap decryption (with RSA key pair). `TDFKasInfo.keyType` picks the key access object: `.rsa` (default) writes `wrapped`, `.ecP256` writes `ec-wrapped` and needs a non-blank `kid` and AES-256 (`TDFEncryptError` otherwise). Every entry point first loads the KAS public key as its declared type (`TDFCryptoError` on a mismatch), so a bad configuration fails before the input is read or anything is written.
+- **TDFProcessor**: High-level encryption and decryption operations. Handles symmetric key generation, key wrapping, policy binding, segment signatures, and multi-KAS key reconstruction via XOR. Supports both offline decryption (with symmetric key) and KAS rewrap decryption (with RSA key pair). `TDFKasInfo.keyType` picks the key access object: `.rsa` (default) writes `wrapped`, `.ecP256` writes `ec-wrapped`, `.mlkem1024` writes `mlkem-wrapped`; both need a non-blank `kid` and AES-256 (`TDFEncryptError` otherwise). Every entry point first loads the KAS public key as its declared type (`TDFCryptoError` on a mismatch), so a bad configuration fails before the input is read or anything is written.
 
 - **TDFKAS**: Pure KAS-side rewrap of a TDF `ec-wrapped` key access object and the matching client unwrap, for an on-device KAS (no network, no storage, keys as CryptoKit values). `rewrap(keyAccessObject:policyBase64:kasPrivateKey:receiverPublicKey:)` opens the key share with the KAS key, verifies the spec-form policy binding (HS256 over the manifest's base64 policy text, raw HMAC; go's legacy hex form is refused), and seals the share to the receiver under a fresh session key; `unwrap(wrappedKey:sessionPublicKey:receiverPrivateKey:)` opens it. PEM ephemeral keys only, 32-byte shares only, share wiped on every exit. A passing binding does not prove who made the key access object (anyone with the KAS public key can make one), so callers match it against their own records first and send requesters one failure code. On the KAS side, `verifyRewrapRequest(body:signingPublicKey:)` verifies a received Rewrap (≤ 64 KiB, ES256 only, no `crit`, canonical base64url, no duplicate JSON members, `exp` returned not enforced) and returns `clientPublicKey`, the policies with their key access objects and extension members; `rewrapResponseBody(sessionPublicKey:responses:)` builds the answer. Shared digests both sides must agree on: `requestTokenDigest` (SHA-256 of the JWT string), `keyAccessObjectDigest` (fixed field encoding, `schemaVersion` excluded, so the manifest's object and the forwarded one digest the same) and `publicKeyFingerprint` (SHA-256 of the uncompressed SEC1 point). `scripts/interop/ec-wrapped` (go) generates the test fixture and verifies Swift output; run its `verify` before tagging a release that touches this path.
 
@@ -447,8 +450,8 @@ OpenTDFKit is designed for high-performance cryptographic operations. When imple
 ## Version Compatibility
 
 - Swift 6.0+: Fully supported with all features
-- Apple Platforms: Supports macOS 14.0+, iOS 18.0+, watchOS 11.0+, tvOS 18.0+
-- GitHub Actions CI: Runs on macos-latest (currently macOS 14)
+- Apple Platforms: Supports macOS 26.0+, iOS 26.0+, watchOS 26.0+, tvOS 26.0+, visionOS 26.0+
+- GitHub Actions CI: Runs on macos-latest (macOS 26)
 
 ## Contribution Guidelines
 
