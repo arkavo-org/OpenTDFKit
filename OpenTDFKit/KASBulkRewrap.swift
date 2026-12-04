@@ -134,7 +134,8 @@ public extension KASRewrapClient {
     /// A TDF with an `mlkem-wrapped` key access object is rewrapped through it
     /// with an ML-KEM-1024 client key. A list that mixes these with other TDFs is
     /// sent as two requests. If one fails as a whole, its TDFs get `.requestFailed`
-    /// and the other's outcomes stand; the call throws only if both fail alike.
+    /// and the other's outcomes stand; the call throws only if both fail with the same
+    /// `BulkRewrapError`.
     ///
     /// - Parameters:
     ///   - manifests: The TDFs to rewrap.
@@ -144,7 +145,8 @@ public extension KASRewrapClient {
     ///   the call fails as a whole (HTTP error, access check unavailable,
     ///   unreadable response), so the caller can retry rather than read it as
     ///   denials; errors from the transport propagate unchanged. With two
-    ///   requests, that is only when both fail alike or the task is cancelled.
+    ///   requests, the call throws only when both fail with the same
+    ///   `BulkRewrapError` or the task is cancelled.
     func rewrapAndUnwrapTDFs(
         _ manifests: [TDFManifest],
         options: BulkRewrapOptions = BulkRewrapOptions(),
@@ -192,8 +194,9 @@ public extension KASRewrapClient {
                     }
                 }
             }
-            if let first = failures.first, failures.count == batches.count,
-               failures.allSatisfy({ $0 as? BulkRewrapError == first as? BulkRewrapError })
+            let refusals = failures.compactMap { $0 as? BulkRewrapError }
+            if let first = failures.first,
+               batches.count == 1 || (refusals.count == 2 && refusals[0] == refusals[1])
             {
                 throw first
             }
