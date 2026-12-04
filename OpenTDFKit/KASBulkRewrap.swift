@@ -135,7 +135,7 @@ public extension KASRewrapClient {
     /// with an ML-KEM-1024 client key. A list that mixes these with other TDFs is
     /// sent as two requests. If one fails as a whole, its TDFs get `.requestFailed`
     /// and the other's outcomes stand; the call throws only if both fail with the same
-    /// `BulkRewrapError`.
+    /// error.
     ///
     /// - Parameters:
     ///   - manifests: The TDFs to rewrap.
@@ -146,7 +146,7 @@ public extension KASRewrapClient {
     ///   unreadable response), so the caller can retry rather than read it as
     ///   denials; errors from the transport propagate unchanged. With two
     ///   requests, the call throws only when both fail with the same
-    ///   `BulkRewrapError` or the task is cancelled.
+    ///   error or the task is cancelled.
     func rewrapAndUnwrapTDFs(
         _ manifests: [TDFManifest],
         options: BulkRewrapOptions = BulkRewrapOptions(),
@@ -177,10 +177,13 @@ public extension KASRewrapClient {
                 batches.append((group, clientKey, body))
             }
             var failures: [any Error] = []
-            for batch in batches {
+            for (position, batch) in batches.enumerated() {
                 do {
+                    // A signed request lives 60 s, which the first one may have used up.
+                    let body = try position == 0
+                        ? batch.body : bulkRewrapBody(for: batch.entries, clientKey: batch.clientKey)
                     for (index, outcome) in try await sendBulkRewrap(
-                        body: batch.body, batch: batch.entries, clientKey: batch.clientKey,
+                        body: body, batch: batch.entries, clientKey: batch.clientKey,
                     ) {
                         outcomes[index] = outcome
                     }
@@ -194,15 +197,24 @@ public extension KASRewrapClient {
                     }
                 }
             }
-            let refusals = failures.compactMap { $0 as? BulkRewrapError }
-            if let first = failures.first,
-               batches.count == 1 || (refusals.count == 2 && refusals[0] == refusals[1])
+            if let first = failures.first, failures.count == batches.count,
+               failures.allSatisfy({ isSameFailure($0, first) })
             {
                 throw first
             }
         }
         return outcomes.map { $0 ?? .failed(.noResult) }
     }
+}
+
+/// Whether two requests failed alike: equal `BulkRewrapError`s, or transport errors
+/// with the same domain and code.
+private func isSameFailure(_ lhs: any Error, _ rhs: any Error) -> Bool {
+    if let lhs = lhs as? BulkRewrapError {
+        return lhs == rhs as? BulkRewrapError
+    }
+    let (lhs, rhs) = (lhs as NSError, rhs as NSError)
+    return lhs.domain == rhs.domain && lhs.code == rhs.code
 }
 
 /// A manifest's policy request, or why it cannot be sent.

@@ -98,8 +98,8 @@ extension TDFCrypto {
     }
 
     /// A TDF-JSON or TDF-CBOR payload in either layout `inlinePayload` writes, as
-    /// `IV ‖ ciphertext ‖ tag` with matching segment sizes. Anything else is
-    /// returned unchanged, to be refused by the decryptor.
+    /// `IV ‖ ciphertext ‖ tag`. Anything else is returned unchanged, to be refused by
+    /// the decryptor.
     static func normalizedInlinePayload(
         _ payload: Data,
         encryptionInformation: TDFEncryptionInformation,
@@ -108,14 +108,16 @@ extension TDFCrypto {
         guard let integrity = encryptionInformation.integrityInformation,
               integrity.segments.count == 1,
               integrity.segmentHashAlg.uppercased() == "GMAC",
-              Int64(payload.count) - 16 == integrity.segments[0].segmentSize,
+              [nil, Int64(payload.count)].contains(integrity.segments[0].encryptedSegmentSize),
+              // opentdf-rs writes 24 bytes here; the payload's IV is the first 12.
               let iv = Data(base64Encoded: encryptionInformation.method.iv)?.prefix(12),
-              iv.count == 12
+              iv.count == 12,
+              !payload.starts(with: iv)
         else {
             return (encryptionInformation, payload)
         }
         var information = encryptionInformation
-        information.integrityInformation?.segments[0].encryptedSegmentSize = Int64(payload.count + iv.count)
+        information.integrityInformation?.segments[0].encryptedSegmentSize = nil // all of the payload
         return (information, iv + payload)
     }
 
@@ -187,6 +189,6 @@ private enum MLKEMEncoding {
         }
         // A second block would leave its markers, which are not base64, in the body.
         let body = text.dropFirst(pemBegin.count).dropLast(pemEnd.count).filter { !$0.isWhitespace }
-        return Data(base64Encoded: String(body))
+        return body.isEmpty ? nil : Data(base64Encoded: String(body))
     }
 }

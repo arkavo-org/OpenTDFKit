@@ -111,12 +111,29 @@ final class MLKEMKeyWrapTests: XCTestCase {
     func testLoadRefusesOtherKeysAndMalformedPEM() throws {
         let pem = try TDFCrypto.mlkem1024PublicKeyPEM(MLKEM1024.PrivateKey().publicKey)
         let mlkem768 = try Self.mlkem768PEM()
+        let raw = try MLKEM1024.PrivateKey().publicKey.rawRepresentation
+        // SEQUENCE { SEQUENCE { OID [, NULL] }, BIT STRING { 0, key } } with ML-KEM OID arc `arc`.
+        func spki(arc: UInt8 = 3, null: Bool = false, key: Data) -> String {
+            func header(_ tag: UInt8, _ count: Int) -> Data {
+                Data([tag, 0x82, UInt8(count >> 8), UInt8(count & 0xFF)])
+            }
+            let oid = Data([0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x04, arc]) + (null ? Data([0x05, 0x00]) : Data())
+            let body = Data([0x30, UInt8(oid.count)]) + oid + header(0x03, key.count + 1) + Data([0x00]) + key
+            let der = header(0x30, body.count) + body
+            return "-----BEGIN PUBLIC KEY-----\n\(der.base64EncodedString())\n-----END PUBLIC KEY-----\n"
+        }
+        XCTAssertNoThrow(try TDFCrypto.loadMLKEM1024PublicKey(fromPEM: spki(key: raw)))
         for (name, bad) in [
+            ("ML-KEM-512", spki(arc: 1, key: raw.prefix(800))),
+            ("NULL parameters", spki(null: true, key: raw)),
+            ("short key", spki(key: raw.dropLast())),
+            ("long key", spki(key: raw + [0])),
             ("P-256", P256.KeyAgreement.PrivateKey().publicKey.pemRepresentation),
             ("ML-KEM-768", mlkem768),
             ("two blocks", pem + pem),
             ("no markers", pem.replacingOccurrences(of: "-----BEGIN PUBLIC KEY-----", with: "")),
             ("not base64", "-----BEGIN PUBLIC KEY-----\n!!!!\n-----END PUBLIC KEY-----"),
+            ("no body", "-----BEGIN PUBLIC KEY-----\n-----END PUBLIC KEY-----"),
             ("overlapping markers", "-----BEGIN PUBLIC KEY-----END PUBLIC KEY-----"),
             ("empty", ""),
         ] {

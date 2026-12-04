@@ -1130,7 +1130,7 @@ public final class KASRewrapClient: KASRewrapClientProtocol, Sendable {
 
     /// The HTTP body of a Rewrap call: `{"signed_request_token": <ES256 JWT over requestBody>}`.
     func signedRewrapBody(requestBody: Data, signingKey: P256.Signing.PrivateKey) throws -> Data {
-        let now = Int(Date().timeIntervalSince1970)
+        let now = Int(now().timeIntervalSince1970)
         let signedToken = try createSignedJWT(
             requestBody: requestBody, signingKey: signingKey, issuedAt: now, expiresAt: now + 60,
         )
