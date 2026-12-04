@@ -298,17 +298,6 @@ final class MLKEMRewrapTests: XCTestCase {
 
     // MARK: - On-device KAS
 
-    func testChainHeaderHashCoversTheDecodedWrappedKey() throws {
-        let kas = try FakeMLKEMKAS()
-        var object = try kas.mlkemObject(SymmetricKey(size: .bits256), sid: nil)
-        object.wrappedKey = Data("abc".utf8).base64EncodedString()
-        XCTAssertEqual(
-            try TDFKAS.chainHeaderHash(object).map { String(format: "%02x", $0) }.joined(),
-            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
-        )
-        XCTAssertThrowsError(try TDFKAS.chainHeaderHash(kas.ecObject(SymmetricKey(size: .bits256), sid: nil)))
-    }
-
     /// The whole pending path with an ML-KEM client key: 202, poll, 200, unwrap.
     func testPendingRewrapWithAnMLKEMClientKey() async throws {
         let kas = try FakeMLKEMKAS()

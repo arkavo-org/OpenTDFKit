@@ -49,22 +49,6 @@ public extension TDFKAS {
         }
     }
 
-    /// SHA-256 of an `mlkem-wrapped` key access object's decoded `wrappedKey`:
-    /// the `chain_header_hash` (sent in hex) that arks's chain validation checks.
-    /// Only the hash is made here; this library does not sign or send the chain
-    /// fields.
-    /// - Throws: `TDFKASError.unsupportedKeyAccessType` for any other type,
-    ///   `.invalidWrappedKeyEncoding` if `wrappedKey` is not base64.
-    static func chainHeaderHash(_ keyAccessObject: TDFKeyAccessObject) throws -> Data {
-        guard keyAccessObject.type == .mlkemWrapped else {
-            throw TDFKASError.unsupportedKeyAccessType(keyAccessObject.type.rawValue)
-        }
-        guard let wrappedKey = Data(base64Encoded: keyAccessObject.wrappedKey) else {
-            throw TDFKASError.invalidWrappedKeyEncoding
-        }
-        return Data(SHA256.hash(data: wrappedKey))
-    }
-
     /// SHA-256 of an ML-KEM-1024 public key's 1,568 raw bytes.
     static func publicKeyFingerprint(_ key: MLKEM1024.PublicKey) -> Data {
         Data(SHA256.hash(data: key.rawRepresentation))
