@@ -466,9 +466,7 @@ final class MLKEMRewrapTests: XCTestCase {
                 method["iv"] = change(iv).base64EncodedString()
             }
         }
-        // opentdf-rs writes 24 bytes, the payload's IV first.
-        XCTAssertEqual(try decrypt(plaintext) { editIV(&$0) { $0 + Data(count: 12) } }, plaintext)
-        for change in [{ $0.dropLast() }, { $0 + Data(count: 4) }] as [(Data) -> Data] {
+        for change in [{ $0.dropLast() }, { $0 + Data(count: 12) }] as [(Data) -> Data] {
             XCTAssertThrowsError(try decrypt(plaintext) { editIV(&$0, change) })
         }
         XCTAssertThrowsError(try decrypt(plaintext) { json in

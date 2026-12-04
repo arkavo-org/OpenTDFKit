@@ -1,6 +1,6 @@
 # ML-KEM-1024 interop check
 
-A small program built on the published opentdf-rs crates. It checks, for
+A small program built on the opentdf-rs crates. It checks, for
 ML-KEM-1024:
 
 - opentdf-rs opens the archive TDF, TDF-JSON and TDF-CBOR that OpenTDFKit writes.

@@ -211,7 +211,7 @@ jobs:
           OPENTDFKIT_INTEROP_OUT: ${{ runner.temp }}/swift-interop.json
         run: go run . verify "$OPENTDFKIT_INTEROP_OUT"
 
-  # TDF `mlkem-wrapped` interop with the published opentdf-rs crates, both ways,
+  # TDF `mlkem-wrapped` interop with opentdf-rs, both ways,
   # no platform needed.
   interop-mlkem:
     runs-on: macos-latest
