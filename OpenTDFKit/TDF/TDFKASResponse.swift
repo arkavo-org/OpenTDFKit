@@ -1,4 +1,4 @@
-@preconcurrency import CryptoKit
+import CryptoKit
 import Foundation
 
 // MARK: - Build a Rewrap response (KAS side)

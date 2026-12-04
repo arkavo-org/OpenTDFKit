@@ -1,4 +1,4 @@
-@preconcurrency import CryptoKit
+import CryptoKit
 import Foundation
 
 // MARK: - ML-KEM-1024 key wrapping (`mlkem-wrapped`)

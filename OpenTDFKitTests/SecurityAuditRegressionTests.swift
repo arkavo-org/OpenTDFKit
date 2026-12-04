@@ -1,4 +1,4 @@
-@preconcurrency import CryptoKit
+import CryptoKit
 import Foundation
 @testable import OpenTDFKit
 import SwiftCBOR

@@ -1,5 +1,5 @@
 #if os(macOS)
-    @preconcurrency import CryptoKit
+    import CryptoKit
     @testable import OpenTDFKit
     import XCTest
 

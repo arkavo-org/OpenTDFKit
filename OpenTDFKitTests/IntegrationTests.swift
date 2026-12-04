@@ -1,4 +1,4 @@
-@preconcurrency import CryptoKit
+import CryptoKit
 @testable import OpenTDFKit
 import XCTest
 
