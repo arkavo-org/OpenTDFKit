@@ -500,12 +500,14 @@ final class MLKEMRewrapTests: XCTestCase {
             .encrypt(plaintext: plaintext)
         let loadedJSON = try TDFJSONLoader().load(from: json.container.serializedData())
         let jsonKey = try openKey(loadedJSON.encryptionInformation, kas: kas)
+        try assertIVOpensPayload(loadedJSON.encryptionInformation, loadedJSON.payloadData, key: jsonKey)
         XCTAssertEqual(try TDFJSONDecryptor().decrypt(container: loadedJSON, symmetricKey: jsonKey), plaintext)
 
         let cbor = try TDFCBORBuilder().kasURL(kasURL).kasPublicKey(pem).kasKid("m1").policy(Self.policy())
             .encrypt(plaintext: plaintext)
         let loadedCBOR = try TDFCBORLoader().load(from: cbor.container.serializedData())
         let cborKey = try openKey(loadedCBOR.encryptionInformation, kas: kas)
+        try assertIVOpensPayload(loadedCBOR.encryptionInformation, loadedCBOR.payloadData, key: cborKey)
         XCTAssertEqual(try TDFCBORDecryptor().decrypt(container: loadedCBOR, symmetricKey: cborKey), plaintext)
     }
 
@@ -652,6 +654,13 @@ final class MLKEMRewrapTests: XCTestCase {
         return try makeClient(kas).answer(
             from: body, digest: Data(), keyAccessObjects: [kas.mlkemObject(SymmetricKey(size: .bits256), sid: nil)],
         )
+    }
+
+    /// As the drafts have it: `method.iv` is the 12-byte IV of `ciphertext ‖ tag`.
+    private func assertIVOpensPayload(_ info: TDFEncryptionInformation, _ payload: Data, key: SymmetricKey) throws {
+        let iv = try XCTUnwrap(Data(base64Encoded: info.method.iv))
+        XCTAssertEqual(iv.count, 12)
+        XCTAssertEqual(try AES.GCM.open(AES.GCM.SealedBox(combined: iv + payload), using: key), plaintext)
     }
 
     private func openKey(_ info: TDFEncryptionInformation, kas: FakeMLKEMKAS) throws -> SymmetricKey {

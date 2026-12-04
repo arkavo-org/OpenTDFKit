@@ -155,7 +155,12 @@ final class TDFKASEncryptorTests: XCTestCase {
             try containers.append(TDFLoader().load(from: output))
         }
         for container in containers {
-            let kao = try XCTUnwrap(container.manifest.encryptionInformation.keyAccess.first)
+            let information = container.manifest.encryptionInformation
+            // `method.iv` is the first segment's 12-byte IV (opentdf/spec method.md).
+            let iv = try XCTUnwrap(Data(base64Encoded: information.method.iv))
+            XCTAssertEqual(iv.count, 12)
+            XCTAssertEqual(iv, try container.payloadData().prefix(12))
+            let kao = try XCTUnwrap(information.keyAccess.first)
             XCTAssertEqual(kao.type, .mlkemWrapped)
             let dek = try TDFKAS.unwrap(wrappedKey: XCTUnwrap(Data(base64Encoded: kao.wrappedKey)), receiverPrivateKey: kasKey)
             XCTAssertEqual(try TDFDecryptor().decrypt(container: container, symmetricKey: dek), plaintext)
