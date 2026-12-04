@@ -217,7 +217,7 @@ enum Commands {
             throw DecryptError.missingOAuthToken
         }
 
-        print("  Requesting rewrap from KAS (ephemeral P-256 session key)")
+        print("  Requesting rewrap from KAS (ephemeral session key)")
 
         // Shares tagged with their split ID; combined per OpenTDF split semantics
         // (same sid = alternatives, distinct sids XORed).
@@ -236,16 +236,16 @@ enum Commands {
             let configuration = await resolveConfiguration(kasURL: kasURL, token: oauthToken)
             let client = try KASRewrapClient(configuration: configuration, oauthToken: oauthToken)
 
-            guard let privateKeyPEM else {
-                // Stage-1 path: the library generates the ephemeral key, rewraps, and
-                // unwraps with go `tdfSalt()` = SHA256("TDF").
+            let entries = client.keyAccessObjects(in: container.manifest)
+            guard let privateKeyPEM, !entries.contains(where: { $0.type == .mlkemWrapped }) else {
+                // Stage-1 path: the library generates the ephemeral key of the kind each
+                // object needs, rewraps, and unwraps.
                 try await keyShares.append(contentsOf: client.rewrapAndUnwrapTDFShares(manifest: container.manifest))
                 continue
             }
 
             // A legacy RSA client key needs the raw wrapped bytes, so run the rewrap
             // here; the EC session unwrap is still preferred when the KAS offers one.
-            let entries = client.keyAccessObjects(in: container.manifest)
             let ephemeralPrivateKey = P256.KeyAgreement.PrivateKey()
             let result = try await client.rewrapTDF(
                 manifest: container.manifest,

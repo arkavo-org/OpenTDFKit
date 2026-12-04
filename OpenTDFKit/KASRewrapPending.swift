@@ -55,20 +55,20 @@ public extension KASRewrapClient {
     ///   - manifest: The TDF's manifest.
     ///   - clientPrivateKey: The key the KAS rewraps to; its public key is sent.
     ///   - options: The token's `exp` and an optional extension member.
+    /// Sends `keyAccessObjects(in:for: .p256)`; `mlkem-wrapped` objects need the
+    /// ML-KEM-1024 form.
     /// - Throws: `KASRewrapError.invalidTDFRequest` when no key access object is
-    ///   this KAS's, `.mlkemSessionKeyRequired` when one is `mlkem-wrapped` (use
-    ///   the ML-KEM-1024 form), `.invalidRewrapOptions` for a past `exp` or a bad
+    ///   this KAS's, `.mlkemSessionKeyRequired` when all of them need the
+    ///   ML-KEM-1024 form, `.invalidRewrapOptions` for a past `exp` or a bad
     ///   extension.
     func prepareRewrap(
         manifest: TDFManifest,
         clientPrivateKey: P256.KeyAgreement.PrivateKey,
         options: RewrapOptions = .init(),
     ) throws -> PreparedRewrap {
-        let entries = keyAccessObjects(in: manifest)
-        try Self.requireClassical(entries)
-        return try prepareRewrap(
+        try prepareRewrap(
             manifest: manifest,
-            entries: entries,
+            entries: classicalKeyAccessObjects(in: manifest),
             clientPublicKeyPEM: clientPrivateKey.publicKey.pemRepresentation,
             options: options,
         )

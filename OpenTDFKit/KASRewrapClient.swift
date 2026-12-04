@@ -638,15 +638,18 @@ public final class KASRewrapClient: KASRewrapClientProtocol, Sendable {
     ///   - clientPrivateKey: Client's P-256 private key for ECDH. Its public key is sent in the request
     ///                       and the same key is used to sign the JWT (converted to signing key).
     /// - Returns: Mapping of KeyAccessObjectId to wrapped key data and optional session public key when EC wrapping is used.
-    /// - Throws: `KASRewrapError.mlkemSessionKeyRequired` when this KAS holds an
-    ///   `mlkem-wrapped` key access object; use the ML-KEM-1024 form.
+    ///   Id `kao-<i>` is element `i` of `keyAccessObjects(in:for: .p256)`, so
+    ///   `mlkem-wrapped` objects are left out; use the ML-KEM-1024 form for them.
+    /// - Throws: `KASRewrapError.mlkemSessionKeyRequired` when that leaves nothing to send.
     public func rewrapTDF(
         manifest: TDFManifest,
         clientPrivateKey: P256.KeyAgreement.PrivateKey,
     ) async throws -> TDFKASRewrapResult {
-        let entries = keyAccessObjects(in: manifest)
-        try Self.requireClassical(entries)
-        return try await rewrapTDF(manifest: manifest, keyAccessEntries: entries, clientPrivateKey: clientPrivateKey)
+        try await rewrapTDF(
+            manifest: manifest,
+            keyAccessEntries: classicalKeyAccessObjects(in: manifest),
+            clientPrivateKey: clientPrivateKey,
+        )
     }
 
     /// `rewrapTDF` for `entries`, none of which is `mlkem-wrapped`.
@@ -824,10 +827,9 @@ public final class KASRewrapClient: KASRewrapClientProtocol, Sendable {
 
     /// The manifest's key access objects held by this client's KAS (matched by
     /// scheme, host, effective port and normalized path, with `/kas` the same
-    /// as no path), in rewrap request order: the request and result id
-    /// `kao-<i>` refers to element `i`.
+    /// as no path), in manifest order. `keyAccessObjects(in:for:)` gives the ones
+    /// one Rewrap sends.
     /// - Parameter manifest: The parsed TDF manifest containing key access entries.
-    /// - Returns: The key access objects a `rewrapTDF` call sends.
     public func keyAccessObjects(in manifest: TDFManifest) -> [TDFKeyAccessObject] {
         manifest.encryptionInformation.keyAccess.filter { matchesKasURL($0.url) }
     }
@@ -839,8 +841,7 @@ public final class KASRewrapClient: KASRewrapClientProtocol, Sendable {
     ///
     /// `mlkem-wrapped` objects are rewrapped with an ML-KEM-1024 session key and
     /// the rest with a P-256 one, so a manifest with both makes two requests. A
-    /// split with an `mlkem-wrapped` object is only rewrapped through it: asking
-    /// for the same share under a classical key would undo the ML-KEM wrap.
+    /// split with an `mlkem-wrapped` object at this KAS is only rewrapped through it.
     /// - Parameter manifest: The parsed TDF manifest containing key access entries.
     /// - Returns: One share per key access object sent to this KAS.
     public func rewrapAndUnwrapTDFShares(manifest: TDFManifest) async throws -> [TDFKeyShare] {

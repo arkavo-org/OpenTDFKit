@@ -9,18 +9,34 @@ import Foundation
 /// request is signed with the client's init `signingKey`, since an ML-KEM key
 /// cannot sign.
 public extension KASRewrapClient {
+    /// The kind of client key a Rewrap asks for its shares under.
+    enum ClientKeyType: Sendable {
+        case p256
+        case mlkem1024
+    }
+
+    /// The key access objects a Rewrap with this kind of client key sends, in
+    /// request order: the request and result id `kao-<i>` refers to element `i`.
+    /// An `mlkem-wrapped` object needs `.mlkem1024`; the rest need `.p256`, except
+    /// alternatives for a split this KAS also holds as `mlkem-wrapped`, which are
+    /// not sent.
+    func keyAccessObjects(in manifest: TDFManifest, for clientKey: ClientKeyType) -> [TDFKeyAccessObject] {
+        let (mlkem, classical) = Self.partitionBySessionKey(keyAccessObjects(in: manifest))
+        return clientKey == .mlkem1024 ? mlkem : classical
+    }
+
     /// Rewraps this KAS's `mlkem-wrapped` key access objects in `manifest`.
     /// Open each result with `TDFKAS.unwrap(wrappedKey:receiverPrivateKey:)`, or
     /// call `rewrapAndUnwrapTDF`, which does both.
-    /// - Returns: The wrapped keys by id, `kao-<i>` being element `i` of this KAS's
-    ///   `mlkem-wrapped` objects; `sessionPublicKeyPEM` is `nil` or empty.
+    /// - Returns: The wrapped keys by id, `kao-<i>` being element `i` of
+    ///   `keyAccessObjects(in:for: .mlkem1024)`; `sessionPublicKeyPEM` is `nil` or empty.
     func rewrapTDF(
         manifest: TDFManifest,
         clientPrivateKey: MLKEM1024.PrivateKey,
     ) async throws -> TDFKASRewrapResult {
         try await rewrapTDF(
             manifest: manifest,
-            keyAccessEntries: mlkemKeyAccessObjects(in: manifest),
+            keyAccessEntries: keyAccessObjects(in: manifest, for: .mlkem1024),
             clientPublicKeyPEM: TDFCrypto.mlkem1024PublicKeyPEM(clientPrivateKey.publicKey),
             signingKey: signingKey,
         )
@@ -34,7 +50,7 @@ public extension KASRewrapClient {
     ) throws -> PreparedRewrap {
         try prepareRewrap(
             manifest: manifest,
-            entries: mlkemKeyAccessObjects(in: manifest),
+            entries: keyAccessObjects(in: manifest, for: .mlkem1024),
             clientPublicKeyPEM: TDFCrypto.mlkem1024PublicKeyPEM(clientPrivateKey.publicKey),
             options: options,
         )
@@ -85,7 +101,8 @@ public extension KASRewrapClient.RewrapAnswer {
 
 extension KASRewrapClient {
     /// Splits one KAS's key access objects by the session key that rewraps them. A
-    /// split with an `mlkem-wrapped` object drops its classical alternatives.
+    /// split with an `mlkem-wrapped` object drops its classical alternatives. (One
+    /// at another KAS is left alone: it may be the only copy a caller can reach.)
     static func partitionBySessionKey(
         _ entries: [TDFKeyAccessObject],
     ) -> (mlkem: [TDFKeyAccessObject], classical: [TDFKeyAccessObject]) {
@@ -95,11 +112,15 @@ extension KASRewrapClient {
         return (mlkem, classical)
     }
 
-    /// Refuses `entries` that a P-256 client key must not be used for.
-    static func requireClassical(_ entries: [TDFKeyAccessObject]) throws {
-        guard !entries.contains(where: { $0.type == .mlkemWrapped }) else {
+    /// The key access objects to send with a P-256 client key.
+    /// - Throws: `KASRewrapError.mlkemSessionKeyRequired` when this KAS's objects
+    ///   all need an ML-KEM-1024 client key.
+    func classicalKeyAccessObjects(in manifest: TDFManifest) throws -> [TDFKeyAccessObject] {
+        let classical = keyAccessObjects(in: manifest, for: .p256)
+        guard !classical.isEmpty || keyAccessObjects(in: manifest).isEmpty else {
             throw KASRewrapError.mlkemSessionKeyRequired
         }
+        return classical
     }
 
     func rewrapAndUnwrapMLKEMShares(
@@ -120,9 +141,5 @@ extension KASRewrapClient {
                 throw KASRewrapError.keyUnwrapFailed(String(describing: error))
             }
         }
-    }
-
-    private func mlkemKeyAccessObjects(in manifest: TDFManifest) -> [TDFKeyAccessObject] {
-        keyAccessObjects(in: manifest).filter { $0.type == .mlkemWrapped }
     }
 }

@@ -33,6 +33,9 @@ public enum BulkRewrapFailure: String, Sendable, Equatable, CustomStringConverti
     /// The KAS permitted access but the returned key did not open with the
     /// session key.
     case unwrapFailed
+    /// The list mixed ML-KEM and other TDFs, and the request holding this TDF
+    /// failed as a whole while the other was answered. Retry this TDF.
+    case requestFailed
 
     public var description: String {
         rawValue
@@ -44,7 +47,8 @@ public struct BulkRewrapOptions: Sendable {
     /// The KAS evaluates one call's policies in a single access decision
     /// capped at 1,000 resources; going over fails every key access object.
     public static let policyLimit = 1000
-    /// Below the KAS's 4 MiB default request limit, with headroom.
+    /// Below the KAS's 4 MiB default request limit, with headroom. ML-KEM TDFs
+    /// reach it before `policyLimit`, at about 880 with a small policy.
     public static let defaultMaxRequestBodyBytes = 3 * 1024 * 1024
 
     /// Largest signed HTTP body to send, in bytes. Lower it when a front
@@ -128,8 +132,9 @@ public extension KASRewrapClient {
     ///
     /// A TDF with an `mlkem-wrapped` key access object is rewrapped through it
     /// with an ML-KEM-1024 client key. A list that mixes these with other TDFs is
-    /// sent as two requests, ML-KEM first; if either fails as a whole, so does
-    /// the call.
+    /// sent as two requests. If one fails as a whole, its TDFs fail with
+    /// `.requestFailed` (`.rejected` for `BulkRewrapError.requestRejected`) and the
+    /// other's outcomes stand; the call throws only if both fail.
     ///
     /// - Parameters:
     ///   - manifests: The TDFs to rewrap.
@@ -169,12 +174,29 @@ public extension KASRewrapClient {
                 }
                 batches.append((group, clientKey, body))
             }
+            var firstError: (any Error)?
+            var answered = false
             for batch in batches {
-                for (index, outcome) in try await sendBulkRewrap(
-                    body: batch.body, batch: batch.entries, clientKey: batch.clientKey,
-                ) {
-                    outcomes[index] = outcome
+                do {
+                    for (index, outcome) in try await sendBulkRewrap(
+                        body: batch.body, batch: batch.entries, clientKey: batch.clientKey,
+                    ) {
+                        outcomes[index] = outcome
+                    }
+                    answered = true
+                } catch {
+                    if Task.isCancelled {
+                        throw error
+                    }
+                    firstError = firstError ?? error
+                    let rejected = error as? BulkRewrapError == .requestRejected
+                    for entry in batch.entries {
+                        outcomes[entry.index] = .failed(rejected ? .rejected : .requestFailed)
+                    }
                 }
+            }
+            if let firstError, !answered {
+                throw firstError
             }
         }
         return outcomes.map { $0 ?? .failed(.noResult) }
