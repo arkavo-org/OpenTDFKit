@@ -110,8 +110,9 @@ extension TDFCrypto {
               integrity.segmentHashAlg.uppercased() == "GMAC",
               [nil, Int64(payload.count)].contains(integrity.segments[0].encryptedSegmentSize),
               // opentdf-rs writes 24 bytes here; the payload's IV is the first 12.
-              let iv = Data(base64Encoded: encryptionInformation.method.iv)?.prefix(12),
-              iv.count == 12,
+              let methodIV = Data(base64Encoded: encryptionInformation.method.iv),
+              [12, 24].contains(methodIV.count),
+              case let iv = methodIV.prefix(12),
               !payload.starts(with: iv)
         else {
             return (encryptionInformation, payload)

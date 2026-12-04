@@ -225,7 +225,8 @@ OpenTDFKitCLI decrypt output.ntdf recovered.txt nano
 ```bash
 # Encrypt
 export KASURL="https://kas.example.com"
-export TDF_KAS_PUBLIC_KEY_PATH="/path/to/kas-public.pem"
+export TDF_KAS_PUBLIC_KEY_PATH="/path/to/kas-mlkem-1024-public.pem"
+export TDF_KAS_KID="kas-key-id"
 OpenTDFKitCLI encrypt input.txt output.cbor cbor
 
 # Decrypt

@@ -23,7 +23,8 @@ This guide covers breaking changes across all OpenTDFKit versions.
 - TDF-CBOR key access type 2 is now `mlkem-wrapped` (draft-01); it was `remoteWrapped`, which no OpenTDFKit builder wrote and which can no longer be encoded. `TDFCBOREnums.keyAccessTypeRemoteWrapped` is now `keyAccessTypeMLKEMWrapped`.
 - `TDFJSONBuilder.encrypt` and `TDFCBORBuilder.encrypt` can throw `TDFEncryptError.mlkemKasRequiresKeyID`.
 - `KASRewrapClient.RewrapAlgorithm.from(accessType: .mlkemWrapped)` is `.mlkem1024`.
-- `rewrapTDF`, `prepareRewrap` and `rewrap` are overloaded on the client key's type, so write it out where you passed `clientPrivateKey: .init()`.
+- `OpenTDFKitCLI` encrypt to `json` or `cbor` now needs an ML-KEM-1024 key and `TDF_KAS_KID`, or `XT_WITH_ECWRAP=true` for an EC key.
+- `rewrapTDF`, `prepareRewrap`, `rewrap` and `RewrapAnswer.share` are overloaded on the client key's type, so write it out where you passed `clientPrivateKey: .init()`.
 - If you match exhaustively on `TDFKasInfo.KeyType`, `KASRewrapClient.RewrapAlgorithm`, `TDFEncryptError`, `TDFCryptoError`, `KASRewrapError` or `BulkRewrapOutcome`, add the new cases.
 
 ## v5.2.0 - KAS-side EC rewrap and `ec-wrapped` encryption

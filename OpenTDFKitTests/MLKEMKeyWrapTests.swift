@@ -130,6 +130,14 @@ final class MLKEMKeyWrapTests: XCTestCase {
             ("long key", spki(key: raw + [0])),
             ("P-256", P256.KeyAgreement.PrivateKey().publicKey.pemRepresentation),
             ("ML-KEM-768", mlkem768),
+        ] {
+            XCTAssertThrowsError(try TDFCrypto.loadMLKEM1024PublicKey(fromPEM: bad), name) { error in
+                guard case TDFCryptoError.invalidMLKEMPublicKey = error else {
+                    return XCTFail("\(name): \(error)")
+                }
+            }
+        }
+        for (name, bad) in [
             ("two blocks", pem + pem),
             ("no markers", pem.replacingOccurrences(of: "-----BEGIN PUBLIC KEY-----", with: "")),
             ("not base64", "-----BEGIN PUBLIC KEY-----\n!!!!\n-----END PUBLIC KEY-----"),
@@ -137,7 +145,11 @@ final class MLKEMKeyWrapTests: XCTestCase {
             ("overlapping markers", "-----BEGIN PUBLIC KEY-----END PUBLIC KEY-----"),
             ("empty", ""),
         ] {
-            XCTAssertThrowsError(try TDFCrypto.loadMLKEM1024PublicKey(fromPEM: bad), name)
+            XCTAssertThrowsError(try TDFCrypto.loadMLKEM1024PublicKey(fromPEM: bad), name) { error in
+                guard case TDFCryptoError.invalidPEM = error else {
+                    return XCTFail("\(name): \(error)")
+                }
+            }
         }
     }
 

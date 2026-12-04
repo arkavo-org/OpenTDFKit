@@ -816,7 +816,7 @@ struct OpenTDFKitCLI {
     }
 }
 
-enum CLIError: LocalizedError {
+enum CLIError: Error, CustomStringConvertible {
     case missingArgument(String)
     case fileNotFound(String)
     case directoryNotFound(String)
@@ -829,7 +829,7 @@ enum CLIError: LocalizedError {
     case invalidChunkSize(String)
     case conflictingKeyWraps
 
-    var errorDescription: String? {
+    var description: String {
         switch self {
         case let .missingArgument(message):
             message

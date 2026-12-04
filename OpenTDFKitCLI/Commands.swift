@@ -1201,7 +1201,11 @@ extension Commands {
         let policy = try loadPolicy()
 
         let base = TDFJSONBuilder().kasURL(kasURL)
-        let builder = env["XT_WITH_ECWRAP"] == "true"
+        let usesEC = env["XT_WITH_ECWRAP"] == "true"
+        guard !usesEC || env["XT_WITH_MLKEM"] != "true" else {
+            throw CLIError.conflictingKeyWraps
+        }
+        let builder = usesEC
             ? base.kasECPublicKey(publicKeyPEM)
             : base.kasPublicKey(publicKeyPEM)
 
@@ -1251,7 +1255,11 @@ extension Commands {
         let policy = try loadPolicy()
 
         let base = TDFCBORBuilder().kasURL(kasURL)
-        let builder = env["XT_WITH_ECWRAP"] == "true"
+        let usesEC = env["XT_WITH_ECWRAP"] == "true"
+        guard !usesEC || env["XT_WITH_MLKEM"] != "true" else {
+            throw CLIError.conflictingKeyWraps
+        }
+        let builder = usesEC
             ? base.kasECPublicKey(publicKeyPEM)
             : base.kasPublicKey(publicKeyPEM)
 
