@@ -11,9 +11,9 @@ public enum BulkRewrapOutcome: Sendable {
     case denied
     /// This TDF could not be rewrapped.
     case failed(BulkRewrapFailure)
-    /// The list mixed ML-KEM and other TDFs, and the request holding this one
-    /// failed as a whole. The error is what the call throws when all its TDFs go
-    /// in one request: a `BulkRewrapError`, or the transport's error.
+    /// The call sent more than one request, and the one holding this TDF failed
+    /// as a whole. The error is what the call throws when all its TDFs go in one
+    /// request: a `BulkRewrapError`, or the transport's error.
     case requestFailed(any Error)
 }
 
@@ -24,7 +24,9 @@ public enum BulkRewrapFailure: String, Sendable, Equatable, CustomStringConverti
     /// The manifest splits its key across more than one split ID, so this KAS
     /// alone cannot yield the DEK. Use `rewrapAndUnwrapTDFShares` at each KAS.
     case splitKey
-    /// The manifest's policy or a wrapped key is not valid base64.
+    /// The manifest's policy or a wrapped key is not valid base64, or it has
+    /// more `mlkem-wrapped` key access objects for this KAS than one request may
+    /// carry (`BulkRewrapOptions.maxMLKEMKeyAccessObjectsPerRequest`).
     case invalidManifest
     /// The KAS returned no result for this TDF.
     case noResult
@@ -43,27 +45,44 @@ public enum BulkRewrapFailure: String, Sendable, Equatable, CustomStringConverti
     }
 }
 
-/// Limits for the single Rewrap call a bulk rewrap makes.
+/// Limits for each Rewrap request a bulk rewrap sends.
 public struct BulkRewrapOptions: Sendable {
-    /// The KAS evaluates one call's policies in a single access decision
+    /// The KAS evaluates one request's policies in a single access decision
     /// capped at 1,000 resources; going over fails every key access object.
     public static let policyLimit = 1000
-    /// Below the KAS's 4 MiB default request limit, with headroom. ML-KEM TDFs
-    /// reach it before `policyLimit`, at about 880 with a small policy.
+    /// Below the KAS's 4 MiB default request limit, with headroom.
     public static let defaultMaxRequestBodyBytes = 3 * 1024 * 1024
+    /// The KAS refuses a request with more `mlkem-wrapped` key access objects
+    /// than this, because each one costs it a KMS call.
+    public static let defaultMaxMLKEMKeyAccessObjectsPerRequest = 8
 
     /// Largest signed HTTP body to send, in bytes. Lower it when a front
     /// proxy limits request size more tightly than the KAS.
     public let maxRequestBodyBytes: Int
+    /// Most `mlkem-wrapped` key access objects to send in one request, counted
+    /// across its policies as the KAS counts them. ML-KEM TDFs are split into
+    /// as many requests as it takes to stay within it; a TDF that alone has
+    /// more fails with `.invalidManifest` and is not sent. Change it only to
+    /// match a KAS with another cap.
+    public let maxMLKEMKeyAccessObjectsPerRequest: Int
 
-    /// - Parameter maxRequestBodyBytes: Measured on the signed body that would be sent.
-    public init(maxRequestBodyBytes: Int = BulkRewrapOptions.defaultMaxRequestBodyBytes) {
+    /// - Parameters:
+    ///   - maxRequestBodyBytes: Measured on the signed body that would be sent.
+    ///   - maxMLKEMKeyAccessObjectsPerRequest: The KAS's per-request cap on
+    ///     `mlkem-wrapped` key access objects. A value below 1 is taken as 1.
+    public init(
+        maxRequestBodyBytes: Int = BulkRewrapOptions.defaultMaxRequestBodyBytes,
+        maxMLKEMKeyAccessObjectsPerRequest: Int = BulkRewrapOptions.defaultMaxMLKEMKeyAccessObjectsPerRequest,
+    ) {
         self.maxRequestBodyBytes = maxRequestBodyBytes
+        self.maxMLKEMKeyAccessObjectsPerRequest = max(1, maxMLKEMKeyAccessObjectsPerRequest)
     }
 }
 
-/// A bulk rewrap failed as a whole, so no TDF has an outcome; the call can be
-/// retried. Carries no server text, so it is safe to log.
+/// Why a bulk rewrap, or one of its requests, failed as a whole. Thrown when
+/// the call fails as a whole, so no TDF has an outcome and the call can be
+/// retried; carried by `BulkRewrapOutcome.requestFailed` when only some of its
+/// requests fail. Carries no server text, so it is safe to log.
 public enum BulkRewrapError: Error, Sendable, Equatable, CustomStringConvertible, LocalizedError {
     /// The KAS rejected the bearer token (HTTP 401).
     case authenticationFailed
@@ -85,10 +104,11 @@ public enum BulkRewrapError: Error, Sendable, Equatable, CustomStringConvertible
     case malformedResponse
     /// The configured rewrap URL is not a valid URL.
     case invalidEndpoint
-    /// More TDFs to send than `BulkRewrapOptions.policyLimit`; nothing was
-    /// sent. Split the list and call once per part.
+    /// More P-256 TDFs to send than `BulkRewrapOptions.policyLimit`, which all
+    /// go in one request (ML-KEM TDFs go in requests of their own and do not
+    /// count); nothing was sent. Split the list and call once per part.
     case tooManyPolicies(Int)
-    /// The signed request (its size in bytes) exceeds
+    /// A signed request (its size in bytes) exceeds
     /// `BulkRewrapOptions.maxRequestBodyBytes`; nothing was sent. Split the
     /// list and call once per part.
     case requestTooLarge(Int)
@@ -116,72 +136,102 @@ public enum BulkRewrapError: Error, Sendable, Equatable, CustomStringConvertible
 // MARK: - Bulk Rewrap
 
 public extension KASRewrapClient {
-    /// Rewraps many standard TDFs at this client's KAS in one Rewrap call
-    /// and unwraps each permitted DEK.
+    /// Rewraps many standard TDFs at this client's KAS, in as few Rewrap
+    /// requests as the KAS's limits allow, and unwraps each permitted DEK.
     ///
     /// Each manifest is one policy request with its own id; its key access
     /// objects for this KAS are alternatives for one DEK (a split-key manifest
     /// fails with `.splitKey`). Manifests this KAS cannot answer fail locally
-    /// and are not sent. The rest go in one request, so the outcome is
-    /// all-or-nothing: more than `BulkRewrapOptions.policyLimit` of them, or
-    /// a signed body over `options.maxRequestBodyBytes`, is refused before
-    /// anything is sent, and the caller splits the list.
-    ///
-    /// Results are matched by policy and key access object id, not position.
-    /// The response's one session key is derived once and opens every result.
-    /// The client key exists only for the duration of the call.
+    /// and are not sent, as does one with more `mlkem-wrapped` key access
+    /// objects than `options.maxMLKEMKeyAccessObjectsPerRequest`
+    /// (`.invalidManifest`), which the KAS would refuse even alone.
     ///
     /// A TDF with an `mlkem-wrapped` key access object is rewrapped through it
-    /// with an ML-KEM-1024 client key. A list that mixes these with other TDFs is
-    /// sent as two requests. If one fails as a whole, its TDFs get `.requestFailed`
-    /// and the other's outcomes stand; the call throws only if both fail with the same
-    /// error.
+    /// with an ML-KEM-1024 client key, the rest with a P-256 one. The P-256
+    /// TDFs go in one request. The ML-KEM TDFs go in as many requests as it
+    /// takes, filled in input order, to keep each within
+    /// `options.maxMLKEMKeyAccessObjectsPerRequest` `mlkem-wrapped` key access
+    /// objects: the KAS refuses more, as each costs it a KMS call. Requests go
+    /// one at a time, the ML-KEM ones first, each with its own client key and
+    /// freshly signed. Every request is built and checked before any is sent:
+    /// more than `BulkRewrapOptions.policyLimit` P-256 TDFs, or a signed body
+    /// over `options.maxRequestBodyBytes`, is refused with nothing sent, and
+    /// the caller splits the list.
+    ///
+    /// Results are matched by policy and key access object id, not position.
+    /// Each response's one session key is derived once and opens its results.
+    /// The client keys exist only for the duration of the call.
+    ///
+    /// With one request, the outcome is all-or-nothing. With more, a request
+    /// that fails as a whole gives its TDFs `.requestFailed` and the others'
+    /// outcomes stand; the call throws only if every request fails with the
+    /// same error.
     ///
     /// - Parameters:
     ///   - manifests: The TDFs to rewrap.
-    ///   - options: Request size limit.
+    ///   - options: Per-request limits.
     /// - Returns: One outcome per manifest, in input order.
-    /// - Throws: `BulkRewrapError` when the request is over a limit, or when
+    /// - Throws: `BulkRewrapError` when a request is over a limit, or when
     ///   the call fails as a whole (HTTP error, access check unavailable,
     ///   unreadable response), so the caller can retry rather than read it as
-    ///   denials; errors from the transport propagate unchanged. With two
-    ///   requests, the call throws only when both fail with the same
-    ///   error or the task is cancelled.
+    ///   denials; errors from the transport propagate unchanged. With more
+    ///   than one request, the call throws only when every one fails with the
+    ///   same error (equal `BulkRewrapError`s, or transport errors with the
+    ///   same domain and code), or when the task is cancelled, which sends no
+    ///   further request.
     func rewrapAndUnwrapTDFs(
         _ manifests: [TDFManifest],
         options: BulkRewrapOptions = BulkRewrapOptions(),
     ) async throws -> [BulkRewrapOutcome] {
         var outcomes = [BulkRewrapOutcome?](repeating: nil, count: manifests.count)
-        var entries: [BulkEntry] = []
+        var mlkemEntries: [BulkEntry] = []
+        var classicalEntries: [BulkEntry] = []
         for (index, manifest) in manifests.enumerated() {
             switch bulkEntry(for: manifest, index: index) {
-            case let .ready(entry): entries.append(entry)
+            case let .ready(entry) where entry.mlkemKeyAccessObjectCount > options.maxMLKEMKeyAccessObjectsPerRequest:
+                // The KAS would refuse even a request holding only this TDF.
+                outcomes[index] = .failed(.invalidManifest)
+            case let .ready(entry) where entry.usesMLKEM: mlkemEntries.append(entry)
+            case let .ready(entry): classicalEntries.append(entry)
             case let .unsendable(reason): outcomes[index] = .failed(reason)
             }
         }
+        guard classicalEntries.count <= BulkRewrapOptions.policyLimit else {
+            throw BulkRewrapError.tooManyPolicies(classicalEntries.count)
+        }
 
-        if !entries.isEmpty {
-            guard entries.count <= BulkRewrapOptions.policyLimit else {
-                throw BulkRewrapError.tooManyPolicies(entries.count)
-            }
+        // The ML-KEM requests, then the P-256 one.
+        let groups = Self.mlkemRequestGroups(mlkemEntries, maxKeyAccessObjects: options.maxMLKEMKeyAccessObjectsPerRequest)
+            + (classicalEntries.isEmpty ? [] : [classicalEntries])
+        if !groups.isEmpty {
             // Every request is built and checked before any is sent.
-            var batches: [(entries: [BulkEntry], clientKey: BulkClientKey, body: Data)] = []
-            for (usesMLKEM, group) in Dictionary(grouping: entries, by: \.usesMLKEM)
-                .sorted(by: { $0.key && !$1.key })
-            {
-                let clientKey: BulkClientKey = try usesMLKEM ? .mlkem1024(MLKEM1024.PrivateKey()) : .p256(P256.KeyAgreement.PrivateKey())
+            var batches: [(entries: [BulkEntry], clientKey: BulkClientKey)] = []
+            var firstBody = Data()
+            for group in groups {
+                let clientKey: BulkClientKey = try group[0].usesMLKEM
+                    ? .mlkem1024(MLKEM1024.PrivateKey()) : .p256(P256.KeyAgreement.PrivateKey())
                 let body = try bulkRewrapBody(for: group, clientKey: clientKey)
                 guard body.count <= options.maxRequestBodyBytes else {
                     throw BulkRewrapError.requestTooLarge(body.count)
                 }
-                batches.append((group, clientKey, body))
+                if batches.isEmpty {
+                    firstBody = body
+                }
+                batches.append((group, clientKey))
             }
             var failures: [any Error] = []
             for (position, batch) in batches.enumerated() {
                 do {
-                    // A signed request lives 60 s, which the first one may have used up.
-                    let body = try position == 0
-                        ? batch.body : bulkRewrapBody(for: batch.entries, clientKey: batch.clientKey)
+                    let body: Data
+                    if position == 0 {
+                        body = firstBody
+                    } else {
+                        // Once the caller has cancelled, send no more: each ML-KEM
+                        // request costs the KAS KMS calls.
+                        try Task.checkCancellation()
+                        // A signed request lives 60 s, which earlier ones may have used up.
+                        body = try bulkRewrapBody(for: batch.entries, clientKey: batch.clientKey)
+                    }
                     for (index, outcome) in try await sendBulkRewrap(
                         body: body, batch: batch.entries, clientKey: batch.clientKey,
                     ) {
@@ -208,7 +258,7 @@ public extension KASRewrapClient {
 }
 
 /// Whether two requests failed alike: equal `BulkRewrapError`s, or transport errors
-/// with the same domain and code.
+/// with the same domain and code. The call throws when every request fails alike.
 private func isSameFailure(_ lhs: any Error, _ rhs: any Error) -> Bool {
     if let lhs = lhs as? BulkRewrapError {
         return lhs == rhs as? BulkRewrapError
@@ -233,6 +283,12 @@ struct BulkEntry {
 
     var policyID: String {
         request.policy.id
+    }
+
+    /// Its `mlkem-wrapped` key access objects, as the KAS counts them against
+    /// its per-request cap.
+    var mlkemKeyAccessObjectCount: Int {
+        request.keyAccessObjects.count { $0.keyAccessObject.keyType == TDFKeyAccessObject.AccessType.mlkemWrapped.rawValue }
     }
 }
 
@@ -329,6 +385,32 @@ extension KASRewrapClient {
             return .unsendable(.invalidManifest)
         }
         return .ready(BulkEntry(index: index, request: request, usesMLKEM: !mlkem.isEmpty))
+    }
+
+    /// ML-KEM entries in input order, filled into requests of at most
+    /// `maxKeyAccessObjects` `mlkem-wrapped` key access objects and
+    /// `BulkRewrapOptions.policyLimit` policies. No entry may be over the first
+    /// limit alone; none is split across requests.
+    static func mlkemRequestGroups(_ entries: [BulkEntry], maxKeyAccessObjects: Int) -> [[BulkEntry]] {
+        var groups: [[BulkEntry]] = []
+        var group: [BulkEntry] = []
+        var keyAccessObjects = 0
+        for entry in entries {
+            let count = entry.mlkemKeyAccessObjectCount
+            if !group.isEmpty,
+               keyAccessObjects + count > maxKeyAccessObjects || group.count == BulkRewrapOptions.policyLimit
+            {
+                groups.append(group)
+                group = []
+                keyAccessObjects = 0
+            }
+            group.append(entry)
+            keyAccessObjects += count
+        }
+        if !group.isEmpty {
+            groups.append(group)
+        }
+        return groups
     }
 
     /// Sends the Rewrap call and maps its results to input positions.
