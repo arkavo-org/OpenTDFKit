@@ -2,6 +2,19 @@
 
 This guide covers breaking changes across all OpenTDFKit versions.
 
+## v6.0.1 - Bulk rewrap within the KAS's ML-KEM cap
+
+**What changed:** additive. The KAS refuses a Rewrap request with more than 8 `mlkem-wrapped` key access objects, because each one costs it a KMS call. 6.0.0 sent every ML-KEM TDF of a bulk call in one request, so a call with more than 8 failed as a whole with `BulkRewrapError.httpError(400)`.
+
+- `rewrapAndUnwrapTDFs` splits ML-KEM TDFs into as many requests as it takes, filled in input order, each with at most `BulkRewrapOptions.maxMLKEMKeyAccessObjectsPerRequest` `mlkem-wrapped` key access objects (default `BulkRewrapOptions.defaultMaxMLKEMKeyAccessObjectsPerRequest`, 8). It counts key access objects as the KAS does, not TDFs. P-256 TDFs still go in one request, and outcomes stay in input order.
+- The rule for mixed lists now covers any number of requests: a request that fails as a whole gives its TDFs `.requestFailed`, and the call throws only if every request fails with the same error. A call that sends one request behaves as before. Once the task is cancelled, no further request is sent.
+- A TDF that alone has more `mlkem-wrapped` key access objects for this KAS than the cap fails with `.failed(.invalidManifest)` and is not sent.
+- `BulkRewrapOptions.policyLimit` now applies to the P-256 request only. 6.0.0 refused a list of more than 1,000 sendable TDFs with `tooManyPolicies`; it is now sent if at most 1,000 of them are P-256.
+
+### Migration Steps
+
+No migration is required. A bulk call with many ML-KEM TDFs now makes several requests, one after another. A caller that treats every outcome other than `.permitted` as final should note that one failed request now gives `.requestFailed` to the TDFs it carried, while the rest of the call succeeds. For a KAS with another cap, pass `BulkRewrapOptions(maxMLKEMKeyAccessObjectsPerRequest:)`.
+
 ## v6.0.0 - ML-KEM-1024 content keys and OS 26
 
 **What changed:** OpenTDFKit can wrap content keys to a KAS's ML-KEM-1024 key (`mlkem:1024`, CNSA 2.0) and rewrap them with an ML-KEM-1024 session key, in the opentdf-platform and opentdf-rs `mlkem-wrapped` format. There is no hybrid mode, and NanoTDF is unchanged.

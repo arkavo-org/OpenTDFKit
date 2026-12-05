@@ -296,6 +296,157 @@ final class MLKEMRewrapTests: XCTestCase {
         XCTAssertEqual(requests.map(\.types), [["mlkem-wrapped"]])
     }
 
+    // MARK: - Bulk rewrap within the KAS's ML-KEM cap
+
+    /// The KAS refuses more than 8 `mlkem-wrapped` objects in one request, so 9
+    /// ML-KEM TDFs go in two, and the outcomes stay in input order.
+    func testBulkRewrapSplitsMLKEMTDFsAtTheKASCap() async throws {
+        let kas = try FakeMLKEMKAS()
+        let deks = Self.keys(9)
+        let outcomes = try await makeClient(kas).rewrapAndUnwrapTDFs(deks.map { try mlkemTDF(kas, $0) })
+        XCTAssertEqual(Self.opened(outcomes), deks.map(Self.bytes))
+        let requests = await kas.requests
+        XCTAssertEqual(requests.map(\.mlkemObjects), [8, 1])
+        XCTAssertEqual(requests.map(\.clientKey), [.mlkem1024, .mlkem1024])
+    }
+
+    func testBulkRewrapSendsEightMLKEMTDFsInOneRequest() async throws {
+        let kas = try FakeMLKEMKAS()
+        let deks = Self.keys(8)
+        let outcomes = try await makeClient(kas).rewrapAndUnwrapTDFs(deks.map { try mlkemTDF(kas, $0) })
+        XCTAssertEqual(Self.opened(outcomes), deks.map(Self.bytes))
+        let requests = await kas.requests
+        XCTAssertEqual(requests.map(\.mlkemObjects), [8])
+    }
+
+    /// The cap counts key access objects, as the KAS does, not TDFs: five TDFs
+    /// with two alternatives each are ten objects.
+    func testBulkRewrapCountsMLKEMKeyAccessObjectsNotTDFs() async throws {
+        let kas = try FakeMLKEMKAS()
+        let deks = Self.keys(5)
+        let outcomes = try await makeClient(kas).rewrapAndUnwrapTDFs(deks.map { try mlkemTDF(kas, $0, objects: 2) })
+        XCTAssertEqual(Self.opened(outcomes), deks.map(Self.bytes))
+        let requests = await kas.requests
+        XCTAssertEqual(requests.map(\.mlkemObjects), [8, 2])
+    }
+
+    /// The ML-KEM requests go first, then the one P-256 request; the outcomes
+    /// of an interleaved list stay in input order.
+    func testBulkRewrapMixedListAcrossSeveralRequests() async throws {
+        let kas = try FakeMLKEMKAS()
+        let deks = Self.keys(12)
+        // Every fourth TDF is P-256: 9 ML-KEM and 3 P-256.
+        let manifests = try deks.enumerated().map { index, dek in
+            try index % 4 == 3 ? ecTDF(kas, dek) : mlkemTDF(kas, dek)
+        }
+        let outcomes = try await makeClient(kas).rewrapAndUnwrapTDFs(manifests)
+        XCTAssertEqual(Self.opened(outcomes), deks.map(Self.bytes))
+        let requests = await kas.requests
+        XCTAssertEqual(requests.map(\.clientKey), [.mlkem1024, .mlkem1024, .p256])
+        XCTAssertEqual(requests.map(\.mlkemObjects), [8, 1, 0])
+        XCTAssertEqual(requests.map(\.types.count), [8, 1, 3])
+    }
+
+    /// A request that fails as a whole fails only its own TDFs.
+    func testBulkRewrapKeepsTheOtherRequestsWhenOneFails() async throws {
+        let kas = try FakeMLKEMKAS(failedRequests: [1])
+        let deks = Self.keys(18)
+        // 17 ML-KEM TDFs in requests 0, 1 and 2, then a P-256 one in request 3.
+        let manifests = try deks.dropLast().map { try mlkemTDF(kas, $0) } + [ecTDF(kas, deks[17])]
+        let outcomes = try await makeClient(kas).rewrapAndUnwrapTDFs(manifests)
+        let inFailedRequest = 8 ..< 16
+        XCTAssertEqual(Self.opened(outcomes), deks.indices.map { inFailedRequest.contains($0) ? nil : Self.bytes(deks[$0]) })
+        XCTAssertEqual(Self.requestErrors(outcomes), deks.indices.map { inFailedRequest.contains($0) ? .httpError(503) : nil })
+        let requests = await kas.requests
+        XCTAssertEqual(requests.map(\.mlkemObjects), [8, 8, 1, 0])
+    }
+
+    /// Every request failing with the same error fails the call, as one request
+    /// would; different errors stay with their TDFs.
+    func testBulkRewrapThrowsOnlyWhenEveryRequestFailsAlike() async throws {
+        let kas = try FakeMLKEMKAS(failedRequests: [0, 1, 2])
+        let manifests = try Self.keys(17).map { try mlkemTDF(kas, $0) }
+        do {
+            _ = try await makeClient(kas).rewrapAndUnwrapTDFs(manifests)
+            XCTFail("expected httpError(503)")
+        } catch BulkRewrapError.httpError(503) {}
+        let sent = await kas.requests.count
+        XCTAssertEqual(sent, 3)
+
+        let client = try KASRewrapClient(
+            configuration: .forKasConnect("https://kas.example.com"), oauthToken: "token",
+            transport: ScriptedTransport([.init(503), .init(503), .init(401)]),
+        )
+        let outcomes = try await client.rewrapAndUnwrapTDFs(manifests)
+        XCTAssertEqual(Self.requestErrors(outcomes), Array(repeating: .httpError(503), count: 16) + [.authenticationFailed])
+    }
+
+    /// A KAS with a lower cap gets smaller requests.
+    func testBulkRewrapHonoursACustomMLKEMCap() async throws {
+        let kas = try FakeMLKEMKAS()
+        let deks = Self.keys(7)
+        let outcomes = try await makeClient(kas).rewrapAndUnwrapTDFs(
+            deks.map { try mlkemTDF(kas, $0) }, options: BulkRewrapOptions(maxMLKEMKeyAccessObjectsPerRequest: 3),
+        )
+        XCTAssertEqual(Self.opened(outcomes), deks.map(Self.bytes))
+        let requests = await kas.requests
+        XCTAssertEqual(requests.map(\.mlkemObjects), [3, 3, 1])
+        XCTAssertEqual(BulkRewrapOptions().maxMLKEMKeyAccessObjectsPerRequest, 8)
+        XCTAssertEqual(BulkRewrapOptions(maxMLKEMKeyAccessObjectsPerRequest: 0).maxMLKEMKeyAccessObjectsPerRequest, 1)
+    }
+
+    /// A TDF whose own `mlkem-wrapped` objects exceed the cap can never be sent:
+    /// it fails locally and the rest still open. Alone, it sends nothing and the
+    /// call does not throw.
+    func testBulkRewrapRefusesATDFOverTheMLKEMCapUnsent() async throws {
+        let kas = try FakeMLKEMKAS()
+        let deks = Self.keys(3)
+        let manifests = try [mlkemTDF(kas, deks[0]), mlkemTDF(kas, deks[1], objects: 9), ecTDF(kas, deks[2])]
+        let outcomes = try await makeClient(kas).rewrapAndUnwrapTDFs(manifests)
+        XCTAssertEqual(Self.opened(outcomes), [Self.bytes(deks[0]), nil, Self.bytes(deks[2])])
+        guard case .failed(.invalidManifest) = outcomes[1] else {
+            return XCTFail("\(outcomes[1])")
+        }
+        let requests = await kas.requests
+        XCTAssertEqual(requests.map(\.mlkemObjects), [1, 0])
+
+        let alone = try await makeClient(kas).rewrapAndUnwrapTDFs([manifests[1]])
+        guard case .failed(.invalidManifest) = alone[0] else {
+            return XCTFail("\(alone)")
+        }
+        let sent = await kas.requests.count
+        XCTAssertEqual(sent, 2)
+    }
+
+    /// ML-KEM TDFs go in requests of their own, so only P-256 TDFs count toward
+    /// the policy limit of the one P-256 request.
+    func testBulkRewrapPolicyLimitCountsOnlyTheP256Request() async throws {
+        let kas = try FakeMLKEMKAS()
+        let dek = SymmetricKey(size: .bits256)
+        let manifests = try [mlkemTDF(kas, dek)] + (0 ..< BulkRewrapOptions.policyLimit).map { _ in try ecTDF(kas, dek) }
+        let outcomes = try await makeClient(kas).rewrapAndUnwrapTDFs(manifests)
+        XCTAssertEqual(Self.opened(outcomes), Array(repeating: Self.bytes(dek), count: manifests.count))
+        let requests = await kas.requests
+        XCTAssertEqual(requests.map(\.types.count), [1, BulkRewrapOptions.policyLimit])
+    }
+
+    /// Cancelling stops the call before its next request, each of which costs
+    /// the KAS KMS calls.
+    func testBulkRewrapSendsNoFurtherRequestOnceCancelled() async throws {
+        let kas = try FakeMLKEMKAS()
+        let client = try KASRewrapClient(
+            configuration: .forKasConnect("https://kas.example.com"), oauthToken: "token",
+            transport: CancellingTransport(kas),
+        )
+        let manifests = try Self.keys(9).map { try mlkemTDF(kas, $0) }
+        do {
+            _ = try await Task { try await client.rewrapAndUnwrapTDFs(manifests) }.value
+            XCTFail("expected cancellation")
+        } catch is CancellationError {}
+        let sent = await kas.requests.count
+        XCTAssertEqual(sent, 1)
+    }
+
     // MARK: - On-device KAS
 
     /// The whole pending path with an ML-KEM client key: 202, poll, 200, unwrap.
@@ -601,6 +752,35 @@ final class MLKEMRewrapTests: XCTestCase {
         key.withUnsafeBytes { Data($0) }
     }
 
+    private static func keys(_ count: Int) -> [SymmetricKey] {
+        (0 ..< count).map { _ in SymmetricKey(size: .bits256) }
+    }
+
+    /// Each outcome's key, nil unless permitted.
+    private static func opened(_ outcomes: [BulkRewrapOutcome]) -> [Data?] {
+        outcomes.map { outcome in
+            guard case let .permitted(key) = outcome else { return nil }
+            return bytes(key)
+        }
+    }
+
+    /// Each outcome's `.requestFailed` error, nil otherwise.
+    private static func requestErrors(_ outcomes: [BulkRewrapOutcome]) -> [BulkRewrapError?] {
+        outcomes.map { outcome in
+            guard case let .requestFailed(error) = outcome else { return nil }
+            return error as? BulkRewrapError
+        }
+    }
+
+    /// A TDF with `objects` alternative `mlkem-wrapped` objects for `dek`.
+    private func mlkemTDF(_ kas: FakeMLKEMKAS, _ dek: SymmetricKey, objects: Int = 1) throws -> TDFManifest {
+        try makeManifest((0 ..< objects).map { _ in try kas.mlkemObject(dek, sid: nil) })
+    }
+
+    private func ecTDF(_ kas: FakeMLKEMKAS, _ dek: SymmetricKey) throws -> TDFManifest {
+        try makeManifest([kas.ecObject(dek, sid: nil)])
+    }
+
     private func configuration(_ kas: FakeMLKEMKAS) throws -> TDFEncryptionConfiguration {
         try TDFEncryptionConfiguration(
             kas: TDFKasInfo(
@@ -695,6 +875,21 @@ private actor SlowTransport: KASRewrapTransport {
     }
 }
 
+/// Passes each request to `kas`, then cancels the task that sent it.
+private struct CancellingTransport: KASRewrapTransport {
+    let kas: FakeMLKEMKAS
+
+    init(_ kas: FakeMLKEMKAS) {
+        self.kas = kas
+    }
+
+    func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        let answer = try await kas.send(request)
+        withUnsafeCurrentTask { $0?.cancel() }
+        return answer
+    }
+}
+
 /// Fails each request with the next error.
 private actor FailingTransport: KASRewrapTransport {
     private var codes: [URLError.Code]
@@ -710,7 +905,9 @@ private actor FailingTransport: KASRewrapTransport {
 
 /// A KAS with an ML-KEM-1024 and a P-256 key, refusing what arks refuses: an
 /// object under the wrong kind of client key. Its ML-KEM side is written from
-/// the definition, not with the library's envelope code.
+/// the definition, not with the library's envelope code. Like the platform's
+/// `tdf3Rewrap`, it answers 400 to a request with more than
+/// `maxMLKEMKeyAccessObjects` `mlkem-wrapped` objects across its policies.
 actor FakeMLKEMKAS: KASRewrapTransport {
     /// The answer shapes a client must read.
     enum Reply {
@@ -731,17 +928,33 @@ actor FakeMLKEMKAS: KASRewrapTransport {
         let clientKey: ClientKey
         let types: [String]
         let algorithm: String?
+
+        /// What the platform's `countMLKEMKAOs` counts.
+        var mlkemObjects: Int {
+            types.count { $0 == "mlkem-wrapped" }
+        }
     }
+
+    /// The platform's `maxMLKEMKeyAccessObjectsPerRequest`.
+    static let platformMLKEMCap = 8
 
     nonisolated let mlkemKey: MLKEM1024.PrivateKey
     nonisolated let ecKey = P256.KeyAgreement.PrivateKey()
     private let reply: Reply
     private let publicKeyPEM: String
     private let refusesMLKEMClients: Bool
+    private let maxMLKEMKeyAccessObjects: Int
+    private let failedRequests: Set<Int>
     private(set) var requests: [Request] = []
 
-    init(reply: Reply = .kasWrappedKey, publicKeyPEM: String? = nil, refusesMLKEMClients: Bool = false) throws {
+    /// - Parameter failedRequests: Rewrap calls, counted from 0, to answer 503.
+    init(
+        reply: Reply = .kasWrappedKey, publicKeyPEM: String? = nil, refusesMLKEMClients: Bool = false,
+        maxMLKEMKeyAccessObjects: Int = FakeMLKEMKAS.platformMLKEMCap, failedRequests: Set<Int> = [],
+    ) throws {
         self.refusesMLKEMClients = refusesMLKEMClients
+        self.maxMLKEMKeyAccessObjects = maxMLKEMKeyAccessObjects
+        self.failedRequests = failedRequests
         mlkemKey = try MLKEM1024.PrivateKey()
         self.reply = reply
         self.publicKeyPEM = publicKeyPEM ?? TDFCrypto.mlkem1024PublicKeyPEM(mlkemKey.publicKey)
@@ -775,8 +988,17 @@ actor FakeMLKEMKAS: KASRewrapTransport {
             return try (JSONSerialization.data(withJSONObject: ["publicKey": publicKeyPEM, "kid": "m1"]), response)
         }
         let body = try rewrap(request.httpBody ?? Data())
+        let failure = { (status: Int, body: String) in
+            (Data(body.utf8), HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!)
+        }
+        if let last = requests.last, last.mlkemObjects > maxMLKEMKeyAccessObjects {
+            return failure(400, #"{"code":"invalid_argument","message":"too many mlkem-wrapped key access objects"}"#)
+        }
+        if failedRequests.contains(requests.count - 1) {
+            return failure(503, "")
+        }
         if refusesMLKEMClients, requests.last?.clientKey == .mlkem1024 {
-            return (Data(), HTTPURLResponse(url: request.url!, statusCode: 400, httpVersion: nil, headerFields: nil)!)
+            return failure(400, "")
         }
         return (body, response)
     }
