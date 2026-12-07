@@ -195,7 +195,7 @@ final class KASRewrapAndUnwrapTDFTests: XCTestCase {
                 type: .split,
                 keyAccess: keyAccess,
                 method: TDFMethodDescriptor(algorithm: "AES-256-GCM", iv: "", isStreamable: true),
-                policy: Data("{}".utf8).base64EncodedString(),
+                policy: TestPolicy.base64,
             ),
         )
     }

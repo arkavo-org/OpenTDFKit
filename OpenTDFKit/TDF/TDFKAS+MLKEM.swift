@@ -19,13 +19,16 @@ public extension TDFKAS {
     ///   - receiverPublicKey: The receiver's ML-KEM-1024 public key. There is no
     ///     P-256 form: an ML-KEM share must not travel under a classical key.
     /// - Returns: The envelope to send as `kasWrappedKey`.
-    /// - Throws: `TDFKASError`; a CryptoKit error only if wrapping itself fails.
+    /// - Throws: `TDFKASError` (`.invalidPolicyID`, before any key is used, for
+    ///   a policy whose `uuid` is not a hyphenated UUID); a CryptoKit error
+    ///   only if wrapping itself fails.
     static func rewrap(
         keyAccessObject: TDFKeyAccessObject,
         policyBase64: String,
         kasPrivateKey: some KEMPrivateKey,
         receiverPublicKey: MLKEM1024.PublicKey,
     ) throws -> Data {
+        try checkPolicyID(policyBase64)
         guard keyAccessObject.type == .mlkemWrapped else {
             throw TDFKASError.unsupportedKeyAccessType(keyAccessObject.type.rawValue)
         }

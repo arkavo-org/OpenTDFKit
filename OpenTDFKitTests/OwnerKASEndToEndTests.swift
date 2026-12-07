@@ -84,7 +84,7 @@ final class OwnerKASEndToEndTests: XCTestCase {
             keyType: .ecP256,
         )
         let policy = try TDFPolicy(json: Data(
-            #"{"uuid":"asset-1","body":{"dataAttributes":[],"dissem":[],"arkavo.owner-held":{"v":1}}}"#.utf8,
+            #"{"uuid":"e21a608c-0c23-4d58-85e2-56cae172f3dd","body":{"dataAttributes":[],"dissem":[],"arkavo.owner-held":{"v":1}}}"#.utf8,
         ))
         return try TDFEncryptor().encrypt(
             plaintext: plaintext,
@@ -144,7 +144,7 @@ actor FakeOwnerKAS: KASRewrapTransport {
 
         guard allow, matched else {
             return try TDFKAS.rewrapResponseBody(sessionPublicKey: nil, responses: [
-                .init(policyId: policy.policyId, results: [
+                .init(requestID: policy.requestID, results: [
                     .init(keyAccessObjectId: entry.id, status: .fail, kasWrappedKey: nil,
                           error: matched ? "ACCESS_DENIED" : "BINDING_MISMATCH",
                           metadata: ["arkavo.decision": .string("ZGVueQ")]),
@@ -161,7 +161,7 @@ actor FakeOwnerKAS: KASRewrapTransport {
             receiverPublicKey: receiverKey,
         )
         return try TDFKAS.rewrapResponseBody(sessionPublicKey: rewrapped.sessionPublicKey, responses: [
-            .init(policyId: policy.policyId, results: [
+            .init(requestID: policy.requestID, results: [
                 .init(keyAccessObjectId: entry.id, status: .permit, kasWrappedKey: rewrapped.wrappedKey,
                       error: nil, metadata: ["arkavo.decision": .string("YWxsb3c")]),
             ]),

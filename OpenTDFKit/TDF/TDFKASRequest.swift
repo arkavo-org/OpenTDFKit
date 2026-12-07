@@ -51,10 +51,17 @@ public extension TDFKAS {
         public let extensions: [String: Data]
 
         public struct Policy: Sendable {
-            public let policyId: String
+            /// The request's `policy.id`, which pairs this policy with its
+            /// results in the response (`PolicyResponse.requestID`); chosen by
+            /// the client, not the Policy ID.
+            public let requestID: String
             /// The policy body as sent; the binding `TDFKAS.rewrap` checks is over
             /// this text.
             public let policyBase64: String
+            /// The body's Policy ID, lowercase, for matching against your own
+            /// records; `nil` when its `uuid` is not a hyphenated UUID, and
+            /// `TDFKAS.rewrap` then refuses every key access object under it.
+            public let policyID: TDFPolicyID?
             public let keyAccessObjects: [KeyAccessEntry]
         }
 
@@ -149,8 +156,9 @@ public extension TDFKAS {
                 throw TDFKASError.malformedRewrapRequest("keyAccessObjects")
             }
             return RewrapRequest.Policy(
-                policyId: request.policy.id,
+                requestID: request.policy.id,
                 policyBase64: request.policy.body,
+                policyID: try? TDFPolicyID(policyBase64: request.policy.body),
                 keyAccessObjects: request.keyAccessObjects.map {
                     RewrapRequest.KeyAccessEntry(id: $0.keyAccessObjectId, keyAccessObject: $0.keyAccessObject)
                 },

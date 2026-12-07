@@ -330,6 +330,27 @@ final class MLKEMRewrapTests: XCTestCase {
         XCTAssertEqual(requests.map(\.mlkemObjects), [8, 2])
     }
 
+    /// An ML-KEM TDF whose policy `uuid` is not a hyphenated UUID fails
+    /// locally and is left out of the ML-KEM request; the rest go as usual.
+    func testBulkRewrapLeavesOutMLKEMTDFWithMalformedPolicyID() async throws {
+        let kas = try FakeMLKEMKAS()
+        let deks = Self.keys(3)
+        var malformed = try mlkemTDF(kas, deks[1])
+        malformed.encryptionInformation.policy = Data(
+            #"{"uuid":"0f8fad5bd9cb469fa16570867728950e","body":{"dataAttributes":[],"dissem":[]}}"#.utf8,
+        ).base64EncodedString()
+        let outcomes = try await makeClient(kas).rewrapAndUnwrapTDFs([
+            mlkemTDF(kas, deks[0]), malformed, ecTDF(kas, deks[2]),
+        ])
+        XCTAssertEqual(Self.opened(outcomes), [Self.bytes(deks[0]), nil, Self.bytes(deks[2])])
+        guard case .failed(.invalidPolicyID) = outcomes[1] else {
+            return XCTFail("expected .failed(.invalidPolicyID), got \(outcomes[1])")
+        }
+        let requests = await kas.requests
+        XCTAssertEqual(requests.map(\.clientKey), [.mlkem1024, .p256])
+        XCTAssertEqual(requests.map(\.mlkemObjects), [1, 0])
+    }
+
     /// The ML-KEM requests go first, then the one P-256 request; the outcomes
     /// of an interleaved list stay in input order.
     func testBulkRewrapMixedListAcrossSeveralRequests() async throws {
@@ -459,7 +480,7 @@ final class MLKEMRewrapTests: XCTestCase {
             keyAccessObject: manifest.encryptionInformation.keyAccess[0], policyBase64: Self.policyBase64,
             kasPrivateKey: kas.mlkemKey, receiverPublicKey: clientKey.publicKey,
         )
-        let body = try TDFKAS.mlkemRewrapResponseBody(responses: [.init(policyId: "policy", results: [
+        let body = try TDFKAS.mlkemRewrapResponseBody(responses: [.init(requestID: "policy", results: [
             .init(keyAccessObjectId: "kao-0", status: .permit, kasWrappedKey: wrapped, error: nil, metadata: [:]),
         ])])
         let clock = TestClock()
@@ -501,7 +522,7 @@ final class MLKEMRewrapTests: XCTestCase {
             keyAccessObject: entry.keyAccessObject, policyBase64: policy.policyBase64,
             kasPrivateKey: kas.mlkemKey, receiverPublicKey: receiver,
         )
-        let body = try TDFKAS.mlkemRewrapResponseBody(responses: [.init(policyId: policy.policyId, results: [
+        let body = try TDFKAS.mlkemRewrapResponseBody(responses: [.init(requestID: policy.requestID, results: [
             .init(keyAccessObjectId: entry.id, status: .permit, kasWrappedKey: wrapped, error: nil, metadata: [:]),
         ])])
         let answer = try client.answer(
@@ -523,8 +544,12 @@ final class MLKEMRewrapTests: XCTestCase {
             )
         }
         XCTAssertNoThrow(try rewrap(object, policy: Self.policyBase64))
-        XCTAssertThrowsError(try rewrap(object, policy: Data("{}".utf8).base64EncodedString())) {
+        let otherPolicy = Data(#"{"uuid":"1b4e28ba-2fa1-41d2-883f-0016d3cca427","body":{"dataAttributes":[],"dissem":[]}}"#.utf8)
+        XCTAssertThrowsError(try rewrap(object, policy: otherPolicy.base64EncodedString())) {
             XCTAssertEqual($0 as? TDFKASError, .policyBindingRefused)
+        }
+        XCTAssertThrowsError(try rewrap(object, policy: Data("{}".utf8).base64EncodedString())) {
+            XCTAssertEqual($0 as? TDFKASError, .invalidPolicyID)
         }
         XCTAssertThrowsError(try rewrap(kas.ecObject(dek, sid: nil), policy: Self.policyBase64)) {
             XCTAssertEqual($0 as? TDFKASError, .unsupportedKeyAccessType("ec-wrapped"))
@@ -741,7 +766,7 @@ final class MLKEMRewrapTests: XCTestCase {
 
     // MARK: - Helpers
 
-    static let policyJSON = Data(#"{"uuid":"u","body":{"dataAttributes":[],"dissem":[]}}"#.utf8)
+    static let policyJSON = Data(#"{"uuid":"0f8fad5b-d9cb-469f-a165-70867728950e","body":{"dataAttributes":[],"dissem":[]}}"#.utf8)
     static let policyBase64 = policyJSON.base64EncodedString()
 
     private static func policy() throws -> TDFPolicy {
@@ -817,7 +842,7 @@ final class MLKEMRewrapTests: XCTestCase {
     /// A client's reading of an on-device KAS's answer with one result.
     private func answer(_ status: TDFKAS.ResultStatus, _ wrappedKey: Data?) throws -> KASRewrapClient.RewrapAnswer {
         let kas = try FakeMLKEMKAS()
-        let body = try TDFKAS.mlkemRewrapResponseBody(responses: [.init(policyId: "policy", results: [
+        let body = try TDFKAS.mlkemRewrapResponseBody(responses: [.init(requestID: "policy", results: [
             .init(keyAccessObjectId: "kao-0", status: status, kasWrappedKey: wrappedKey, error: nil, metadata: [:]),
         ])])
         return try makeClient(kas).answer(

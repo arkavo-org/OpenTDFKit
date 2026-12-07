@@ -85,7 +85,13 @@ fn main() -> Result<()> {
         }
         ["seal", pem_file, format] => {
             let (data, pem) = (stdin()?, fs::read_to_string(pem_file)?);
-            let policy = Policy::new("interop".into(), vec![], vec![]);
+            // The uuid is the Policy ID: a lowercase hyphenated UUID, or
+            // OpenTDFKit refuses to open the container.
+            let policy = Policy::new(
+                "6a0c9a6e-2f3b-4d1e-9c8a-5b7d4e3f2a10".into(),
+                vec![],
+                vec![],
+            );
             let url = "https://kas.example.com/kas";
             let container = match format {
                 "json" => TdfJson::encrypt(&data)

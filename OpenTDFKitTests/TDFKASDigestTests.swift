@@ -81,7 +81,7 @@ final class TDFKASDigestTests: XCTestCase {
             kid: "e1",
             keyType: .ecP256,
         )
-        let policy = try TDFPolicy(json: Data(#"{"uuid":"u","body":{"dataAttributes":[],"dissem":["a@b.c"]}}"#.utf8))
+        let policy = try TDFPolicy(json: Data(#"{"uuid":"0f8fad5b-d9cb-469f-a165-70867728950e","body":{"dataAttributes":[],"dissem":["a@b.c"]}}"#.utf8))
         let manifest = try TDFEncryptor().encrypt(
             plaintext: Data("x".utf8),
             configuration: TDFEncryptionConfiguration(kas: kas, policy: policy),

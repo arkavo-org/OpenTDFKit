@@ -26,8 +26,9 @@ final class TDFKASRequestTests: XCTestCase {
         XCTAssertEqual(sentKey.x963Representation, clientKey.publicKey.x963Representation)
         XCTAssertEqual(request.policies.count, 1)
         let policy = try XCTUnwrap(request.policies.first)
-        XCTAssertEqual(policy.policyId, "policy")
+        XCTAssertEqual(policy.requestID, "policy")
         XCTAssertEqual(policy.policyBase64, Self.policyBase64)
+        XCTAssertEqual(policy.policyID?.rawValue, "0f8fad5b-d9cb-469f-a165-70867728950e")
         XCTAssertEqual(policy.keyAccessObjects.map(\.id), ["kao-0"])
         XCTAssertEqual(
             TDFKAS.keyAccessObjectDigest(policy.keyAccessObjects[0].keyAccessObject),
@@ -35,6 +36,30 @@ final class TDFKASRequestTests: XCTestCase {
         )
         XCTAssertEqual(Array(request.extensions.keys), ["arkavo"])
         try assertJSONEqual(request.extensions["arkavo"], Self.arkavoExtension)
+    }
+
+    /// Each policy's Policy ID is read in either case and handed out lowercase;
+    /// a policy without one still parses, with `policyID` nil, so the KAS can
+    /// refuse just that policy's key access objects.
+    func testPolicyIDIsReadPerPolicy() throws {
+        func policy(_ id: String, _ uuid: String) throws -> [String: Any] {
+            try ["policy": ["id": id, "body": Data(#"{"uuid":"\#(uuid)","body":{}}"#.utf8).base64EncodedString()],
+                 "keyAccessObjects": Self.kaoWrappers(TDFKASDigestTests.fullKAO())]
+        }
+        let body: [String: Any] = try [
+            "clientPublicKey": clientKey.publicKey.pemRepresentation,
+            "requests": [
+                policy("a", "0f8fad5b-d9cb-469f-a165-70867728950e"),
+                policy("b", "0F8FAD5B-D9CB-469F-A165-70867728950E"),
+                policy("c", "0f8fad5bd9cb469fa16570867728950e"),
+            ],
+        ]
+        let (signed, _) = try signedRequest(requestBody: body, exp: now + 900, iat: now)
+        let request = try TDFKAS.verifyRewrapRequest(body: signed, signingPublicKey: signingKey.publicKey)
+        XCTAssertEqual(request.policies.map(\.requestID), ["a", "b", "c"])
+        XCTAssertEqual(request.policies.map(\.policyID?.rawValue), [
+            "0f8fad5b-d9cb-469f-a165-70867728950e", "0f8fad5b-d9cb-469f-a165-70867728950e", nil,
+        ])
     }
 
     func testExtensionRoundTripsUnicodeAndSlashes() throws {
@@ -220,7 +245,7 @@ final class TDFKASRequestTests: XCTestCase {
 
     // MARK: - Helpers
 
-    static let policyBase64 = Data(#"{"uuid":"u","body":{"dataAttributes":[],"dissem":[]}}"#.utf8).base64EncodedString()
+    static let policyBase64 = Data(#"{"uuid":"0f8fad5b-d9cb-469f-a165-70867728950e","body":{"dataAttributes":[],"dissem":[]}}"#.utf8).base64EncodedString()
     static var arkavoExtension: [String: Any] {
         ["v": 1, "attempt_id": "QUJD", "nonce": "REVG", "tdf_digest": "R0hJ"]
     }

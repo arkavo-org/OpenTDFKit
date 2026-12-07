@@ -33,7 +33,8 @@ The test encrypts a file with `TDFEncryptor.encryptFile`, copies the key access
 object and policy byte for byte from the archive's `manifest.json`, and adds a
 `TDFKAS.rewrap` response. `verify` checks the key access object's fields
 (`type`, `url`, `protocol`, `kid`, `schemaVersion`), opens it the way the
-platform KAS does, checks the spec-form policy binding, opens the response the
+platform KAS does, checks that the policy `uuid` is a lowercase hyphenated UUID
+and that the policy binding is the spec form, opens the response the
 way the go SDK client does, and prints `OK`.
 
 `go test ./...` in this directory checks that `verify` accepts what `generate`

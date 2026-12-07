@@ -19,7 +19,7 @@ final class SecurityAuditRegressionTests: XCTestCase {
         let kasRL = try XCTUnwrap(ResourceLocator(protocolEnum: .https, body: "kas.example.com"))
         let kasMetadata = try KasMetadata(resourceLocator: kasRL, publicKey: kasKey.publicKey, curve: .secp256r1)
 
-        let policyPlaintext = Data(#"{"uuid":"p1","body":{"dataAttributes":[],"dissem":[]}}"#.utf8)
+        let policyPlaintext = Data(#"{"uuid":"1b4e28ba-2fa1-41d2-883f-0016d3cca427","body":{"dataAttributes":[],"dissem":[]}}"#.utf8)
         var policy = Policy(
             type: .embeddedEncrypted,
             body: EmbeddedPolicyBody(body: policyPlaintext),
@@ -555,7 +555,7 @@ final class SecurityAuditRegressionTests: XCTestCase {
         )
         let sealed = try AES.GCM.seal(Data(repeating: 0x42, count: 16), using: primaryKey)
         let encryptedKey = sealed.combined!
-        let policyBody = Data(#"{"uuid":"p1"}"#.utf8)
+        let policyBody = Data(#"{"uuid":"1b4e28ba-2fa1-41d2-883f-0016d3cca427"}"#.utf8)
         let validBinding = try CryptoHelper().createGMACBinding(policyBody: policyBody, symmetricKey: primaryKey)
         let invalidBinding = Data(repeating: 0xFF, count: validBinding.count)
 
@@ -654,13 +654,13 @@ final class SecurityAuditRegressionTests: XCTestCase {
     func testTDFDecryptorVerifiesPolicyBindingAndKeyBitCount() throws {
         let rsa = try TDFSegmentedPayloadTests.makeRSAKeyPair()
         let kasInfo = TDFKasInfo(url: URL(string: "https://kas.example.com/kas")!, publicKeyPEM: rsa.publicKeyPEM, kid: "r1", keyType: .rsa)
-        let policy = try TDFPolicy(json: Data(#"{"uuid":"p1","body":{"dataAttributes":[],"dissem":[]}}"#.utf8))
+        let policy = try TDFPolicy(json: Data(#"{"uuid":"1b4e28ba-2fa1-41d2-883f-0016d3cca427","body":{"dataAttributes":[],"dissem":[]}}"#.utf8))
         let config = TDFEncryptionConfiguration(kas: kasInfo, policy: policy, keySize: .bits256)
         let result = try TDFEncryptor().encrypt(plaintext: Data("hello".utf8), configuration: config)
 
         // Tamper policy string -> policyBindingFailed
         var tamperedManifest = result.container.manifest
-        tamperedManifest.encryptionInformation.policy = Data(#"{"uuid":"evil","body":{"dataAttributes":[],"dissem":[]}}"#.utf8).base64EncodedString()
+        tamperedManifest.encryptionInformation.policy = Data(#"{"uuid":"d1095f7b-fb12-4c47-b4d1-45b9d061e2cc","body":{"dataAttributes":[],"dissem":[]}}"#.utf8).base64EncodedString()
         let tamperedContainer = TDFContainer(manifest: tamperedManifest, payload: result.container.payload)
         XCTAssertThrowsError(try TDFDecryptor().decrypt(container: tamperedContainer, symmetricKey: result.symmetricKey)) { error in
             XCTAssertEqual(error as? TDFDecryptError, .policyBindingFailed)
@@ -723,7 +723,7 @@ final class SecurityAuditRegressionTests: XCTestCase {
 
     func testTDFJSONAndCBORDecryptorsVerifyPolicyBindingIntegrityAndRejectSplits() throws {
         let ecKey = P256.KeyAgreement.PrivateKey()
-        let policy = try TDFPolicy(json: Data(#"{"uuid":"u","body":{"dataAttributes":[],"dissem":[]}}"#.utf8))
+        let policy = try TDFPolicy(json: Data(#"{"uuid":"0f8fad5b-d9cb-469f-a165-70867728950e","body":{"dataAttributes":[],"dissem":[]}}"#.utf8))
 
         // TDF-JSON: tamper policy
         let jsonRes = try TDFJSONBuilder()
@@ -733,7 +733,7 @@ final class SecurityAuditRegressionTests: XCTestCase {
             .encrypt(plaintext: Data("json secret".utf8))
 
         var badJSONEncInfo = jsonRes.container.encryptionInformation
-        badJSONEncInfo.policy = Data(#"{"uuid":"tampered"}"#.utf8).base64EncodedString()
+        badJSONEncInfo.policy = Data(#"{"uuid":"c0f84e6a-ea01-4b36-a3c0-34a8cf50d1bb"}"#.utf8).base64EncodedString()
         let badJSONEnv = TDFJSONEnvelope(
             tdf: "json",
             version: "1.0.0",
@@ -1060,7 +1060,7 @@ final class SecurityAuditRegressionTests: XCTestCase {
                     keyAccess: [kao],
                     method: TDFMethodDescriptor(algorithm: "AES-256-GCM", iv: Data(count: 12).base64EncodedString()),
                     integrityInformation: integrity,
-                    policy: Data("{}".utf8).base64EncodedString(),
+                    policy: TestPolicy.base64,
                 ),
             ),
             payload: TDFBinaryPayload(value: Data(repeating: 5, count: 38)),
@@ -1193,7 +1193,7 @@ final class SecurityAuditRegressionTests: XCTestCase {
                 type: .split,
                 keyAccess: entries,
                 method: TDFMethodDescriptor(algorithm: "AES-256-GCM", iv: ""),
-                policy: Data("{}".utf8).base64EncodedString(),
+                policy: TestPolicy.base64,
             ),
         )
 
@@ -1285,7 +1285,7 @@ final class SecurityAuditRegressionTests: XCTestCase {
     func testEncryptRejectsOverflowingSegmentSizeWithoutTrapping() throws {
         let rsa = try TDFSegmentedPayloadTests.makeRSAKeyPair()
         let kasInfo = TDFKasInfo(url: URL(string: "https://kas.example.com/kas")!, publicKeyPEM: rsa.publicKeyPEM, kid: "r1", keyType: .rsa)
-        let policy = try TDFPolicy(json: Data(#"{"uuid":"u","body":{"dataAttributes":[],"dissem":[]}}"#.utf8))
+        let policy = try TDFPolicy(json: Data(#"{"uuid":"0f8fad5b-d9cb-469f-a165-70867728950e","body":{"dataAttributes":[],"dissem":[]}}"#.utf8))
         let config = TDFEncryptionConfiguration(kas: kasInfo, policy: policy)
 
         XCTAssertThrowsError(try TDFEncryptor().encrypt(
@@ -1326,7 +1326,7 @@ final class SecurityAuditRegressionTests: XCTestCase {
                     ephemeralPublicKey: P256.KeyAgreement.PrivateKey().publicKey.pemRepresentation,
                 )],
                 method: TDFMethodDescriptor(algorithm: "AES-256-GCM", iv: ""),
-                policy: Data("{}".utf8).base64EncodedString(),
+                policy: TestPolicy.base64,
             ),
         )
         let outcomes = try await client.rewrapAndUnwrapTDFs([manifest])

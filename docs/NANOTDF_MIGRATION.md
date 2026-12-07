@@ -74,14 +74,10 @@ let encryptedData = nanoTDF.toData()
 #### TDF-CBOR (Recommended)
 
 ```swift
-// Create policy
-let policy = TDFPolicy(
-    uuid: UUID().uuidString,
-    body: TDFPolicyBody(
-        dataAttributes: [],
-        dissem: ["user@example.com"]
-    )
-)
+// Create policy. Its `uuid` (the Policy ID) must be a lowercase hyphenated UUID.
+let policy = try TDFPolicy(json: Data("""
+{"uuid":"\(TDFPolicyID().rawValue)","body":{"dataAttributes":[],"dissem":["user@example.com"]}}
+""".utf8))
 
 // Build and encrypt in one fluent chain
 let result = try TDFCBORBuilder()
@@ -158,15 +154,15 @@ let policy = Policy(
 
 ```swift
 // Full JSON policy with attributes and dissemination
-let policy = TDFPolicy(
-    uuid: UUID().uuidString,
-    body: TDFPolicyBody(
-        dataAttributes: [
-            TDFAttribute(attribute: "https://example.com/attr/classification/value/secret")
-        ],
-        dissem: ["user@example.com", "team@example.com"]
-    )
-)
+let policy = try TDFPolicy(json: Data("""
+{
+  "uuid": "\(TDFPolicyID().rawValue)",
+  "body": {
+    "dataAttributes": [{"attribute": "https://example.com/attr/classification/value/secret"}],
+    "dissem": ["user@example.com", "team@example.com"]
+  }
+}
+""".utf8))
 
 // Access policy from decrypted container
 let encInfo = container.encryptionInformation

@@ -83,7 +83,7 @@ final class KASRewrapMatchingTests: XCTestCase {
     static func manifest(kaoURLs: [String]) throws -> TDFManifest {
         let rsaPEM = try TDFSegmentedPayloadTests.makeRSAPublicKeyPEM()
         let kas = try TDFKasInfo(url: XCTUnwrap(URL(string: "https://kas.example.com")), publicKeyPEM: rsaPEM, keyType: .rsa)
-        let policy = try TDFPolicy(json: Data(#"{"uuid":"u","body":{"dataAttributes":[],"dissem":["a@b.c"]}}"#.utf8))
+        let policy = try TDFPolicy(json: Data(#"{"uuid":"0f8fad5b-d9cb-469f-a165-70867728950e","body":{"dataAttributes":[],"dissem":["a@b.c"]}}"#.utf8))
         var manifest = try TDFEncryptor().encrypt(
             plaintext: Data("x".utf8),
             configuration: TDFEncryptionConfiguration(kas: kas, policy: policy),

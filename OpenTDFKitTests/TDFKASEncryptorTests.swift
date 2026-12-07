@@ -275,7 +275,7 @@ final class TDFKASEncryptorTests: XCTestCase {
 
     static func policy() throws -> TDFPolicy {
         try TDFPolicy(json: Data(
-            #"{"uuid":"\#(UUID().uuidString)","body":{"dataAttributes":[],"dissem":["user@example.com"]}}"#.utf8,
+            #"{"uuid":"\#(UUID().uuidString.lowercased())","body":{"dataAttributes":[],"dissem":["user@example.com"]}}"#.utf8,
         ))
     }
 

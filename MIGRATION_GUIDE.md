@@ -2,6 +2,30 @@
 
 This guide covers breaking changes across all OpenTDFKit versions.
 
+## v7.0.0 - The Policy ID is a hyphenated UUID
+
+**What changed:** breaking. A TDF's Policy ID is its policy's `uuid`. It must be a hyphenated UUID: 36 characters, `-` at offsets 8, 13, 18 and 23, hex digits elsewhere. Readers accept either case and use the lowercase form; writers emit lowercase only. The 32-digit, braced and `urn:uuid:` forms are refused. This is the rule the platform KAS applies at rewrap.
+
+**A TDF whose policy has no hyphenated UUID `uuid` no longer opens with 7.x; 6.x still opens it.** That includes a policy that is not a JSON object, repeats a member name, or also spells `uuid` in another case. One with an uppercase uuid opens.
+
+- **Writing.** `TDFPolicy(json:)` requires `uuid` to be a string holding a lowercase hyphenated UUID, and throws `TDFPolicyError.invalidUUID` otherwise. An uppercase uuid is refused, not lowercased: the policy bytes are what the policy binding covers, so they are never rewritten. A policy that repeats a member name in any object, or also spells `uuid` in another case, is refused with `.invalidJSON`. `TDFPolicy.policyID` gives the Policy ID.
+- `TDFManifestBuilder.buildStandardManifest` and `buildMultiKASManifest` now throw, and hold their base64 `policy` to the same rules as `TDFPolicy(json:)`.
+- **Reading.** `TDFPolicyID` is the Policy ID: `rawValue` is lowercase, `init?(_:)` reads either case, `isCanonical(_:)` tells whether a string is in the written form, `init()` makes a random one, and `init(policyJSON:)` and `init(policyBase64:)` read one from a policy. `TDFEncryptionInformation.policyID` reads a manifest's.
+- Every decrypt entry point of `TDFDecryptor` (in memory and file; symmetric key, private key or key shares), `TDFJSONDecryptor` and `TDFCBORDecryptor` checks the Policy ID first and throws `TDFDecryptError.invalidPolicyID` before any key is used. That includes the policies described above.
+- `KASRewrapClient`: `rewrapTDF`, `rewrapAndUnwrapTDF`, `rewrapAndUnwrapTDFShares`, `prepareRewrap` and `rewrap` throw `KASRewrapError.invalidPolicyID` and send nothing. `rewrapAndUnwrapTDFs` gives such a TDF `.failed(.invalidPolicyID)` and sends the rest. The request's `policy.id` (`policy`, `policy-<i>`) is unchanged: it pairs results with requests and is not the Policy ID.
+- On-device KAS: `TDFKAS.rewrap`, P-256 and ML-KEM-1024, throws `TDFKASError.invalidPolicyID` before any key is used. `TDFKAS.RewrapRequest.Policy.policyID` gives each received policy's Policy ID in lowercase, or `nil` when it has none, for matching against your records. The request id beside it, which a host copies into its answer, is renamed from `policyId` to `requestID`, and so is `TDFKAS.PolicyResponse`'s (`init(requestID:results:)`), so it is not mistaken for the Policy ID. The wire field is still `policyId`.
+- `submitRewrap`, `pollRewrap` and `rewrap` now throw `KASRewrapError.invalidResponse` for a result naming a key access object that was not sent, or one already answered, as `rewrapTDF` does. They used to keep such results.
+- `TDFPolicyError` is now `Equatable`. NanoTDF is unchanged.
+
+### Migration Steps
+
+- Write policy uuids in lowercase, for example with `TDFPolicyID().rawValue`. Foundation's `UUID().uuidString` is uppercase; use `UUID().uuidString.lowercased()`.
+- Compare Policy IDs as `TDFPolicyID` values or lowercase strings, never as the raw `uuid` text.
+- Add `try` to `TDFManifestBuilder` calls.
+- On-device KAS hosts: read `policy.requestID` (was `policyId`) and build `TDFKAS.PolicyResponse(requestID:results:)` (was `policyId:`). Match records on `policy.policyID`.
+- If you match exhaustively, add `TDFPolicyError.invalidUUID`, `TDFDecryptError.invalidPolicyID`, `KASRewrapError.invalidPolicyID`, `TDFKASError.invalidPolicyID` and `BulkRewrapFailure.invalidPolicyID`.
+- To read a TDF whose policy `uuid` is not a hyphenated UUID, use 6.x.
+
 ## v6.0.1 - Bulk rewrap within the KAS's ML-KEM cap
 
 **What changed:** additive. The KAS refuses a Rewrap request with more than 8 `mlkem-wrapped` key access objects, because each one costs it a KMS call. 6.0.0 sent every ML-KEM TDF of a bulk call in one request, so a call with more than 8 failed as a whole with `BulkRewrapError.httpError(400)`.

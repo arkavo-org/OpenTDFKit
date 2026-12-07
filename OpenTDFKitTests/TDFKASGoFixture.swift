@@ -12,26 +12,26 @@ import Foundation
 enum TDFKASGoFixture {
     static let json = #"""
     {
-      "kasPrivateKeyPEM": "-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQghweFQhphb8Lrauj4\ngJFzdsntNFr4l1ShW7xEzRfT3i+hRANCAASntnUsgzAEhJwwIigaz2hJ5BhCUTD8\nIwr6amBePzDhBfUr5c+KeqqHjQDBzMewqbmnWb4YqpWwHBB41ZmEknPS\n-----END PRIVATE KEY-----\n",
-      "policyBase64": "eyJ1dWlkIjoiNTk3MGFiYTA0MDMzN2M1MDI2NjY3OGU1MGUxNmYyNmEiLCJib2R5Ijp7ImRhdGFBdHRyaWJ1dGVzIjpbXSwiZGlzc2VtIjpbImludGVyb3BAZXhhbXBsZS5jb20iXX19",
+      "kasPrivateKeyPEM": "-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgBkrNcC7XBerisejg\nOR6sL3fW/XfJ30pPuQh2nI2HAV6hRANCAATKOwZB9UnLHC5rLr8p0Oi0gheBKeyi\n+ERFr3tbFkcTnvK69OlU/FM1x2ZqncvHmgS+Zee9Vz72+TBfVx8JA80i\n-----END PRIVATE KEY-----\n",
+      "policyBase64": "eyJ1dWlkIjoiZTg1MTYxZjQtMjA1My00NjNiLWI3NWUtYmNmYWE5ZGZhOGY2IiwiYm9keSI6eyJkYXRhQXR0cmlidXRlcyI6W10sImRpc3NlbSI6WyJpbnRlcm9wQGV4YW1wbGUuY29tIl19fQ==",
       "kao": {
         "type": "ec-wrapped",
         "url": "https://kas.example.com",
         "protocol": "kas",
-        "wrappedKey": "hZAhO9vauzJcmEE7gDcHrtPVB23hocMuSahynpk/LuUb5nHA2Bf2oNv5KIFc+sFsyGWheONfXZzO/md2",
+        "wrappedKey": "joBCrrGH/W0LUCTJFQGO2sDQpQMAgOlaCGxyjVk+nW/HMNA/FF7LmVl72TMq+FLkqbB6jJkQrmjR39xg",
         "policyBinding": {
           "alg": "HS256",
-          "hash": "x9uIIft5a5NWqoh11ZyDgkiPEFs1W9NBfJpjgYYsy8g="
+          "hash": "LeIzzyhbZrua+r4Zo9It7EEE9KwRoZ214RrMCb8uecs="
         },
         "kid": "e1",
         "schemaVersion": "1.0",
-        "ephemeralPublicKey": "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEcwk8wg5dqdX6AkKV0tKJAZUOTpIm\n+VC7DVP/q7jVsaCMsGaKydfehJXeE1xA70D5emk0eHnXRGgDTtkHxqd5JQ==\n-----END PUBLIC KEY-----\n"
+        "ephemeralPublicKey": "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEu4z2lsd0jBysIehEhgnuvNeQYwWa\nV12Z/8G1dc7V0zieMvnO8hM6MXO+ZCkD1ln74tNLMcSjpI69saG9046T8Q==\n-----END PUBLIC KEY-----\n"
       },
-      "dekBase64": "ipNR5VUgfpWh/DjgDOxhEn91u5ssZFtH0F+sh99YJjk=",
-      "receiverPrivateKeyPEM": "-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgl9QYa3BirblQa2nc\nFF+0sdnx8OKE1ZFcfVdX8bR9FY2hRANCAATI0d+F2ppE5jV2w5QooAS2y2t6bXzr\no+fog3ozbW2VTDN52MB5/zC97eLMmO9tJukTrZpxTl7xkr6AkvVuCKWB\n-----END PRIVATE KEY-----\n",
+      "dekBase64": "LYgvh390eopagYLAlO1Pvsr2E+kiiyazHEqVJi164mc=",
+      "receiverPrivateKeyPEM": "-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgT2qEHw9Oy+ByO70q\no/oebjyh7TNgTI1i6Pcu4i6wpnyhRANCAARPZK78GN7rBBlLNuWW4CF5xsm0Z2Zw\njgU7VPumtTD+5JGuT8f+9I/7bRBX1Gf9Q8sJ8A05ryQWcKMyG+/qM6FF\n-----END PRIVATE KEY-----\n",
       "response": {
-        "wrappedKeyBase64": "SACl2IFUyamGDbRzPX77ygYfdkLbrJY6Qu1QPoXGXV5O2pglyc9es1Z7RbMO1ax5sAwKY0pp+R7d+pTv",
-        "sessionPublicKeyPEM": "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEVyorF3XWehWzEPezbbaekVn8Ul/Y\nK5o4zvdc13+THoEUYYHnXQweLD5ENaOog/qJHU/duHXqKF/Qh8ED19TFqA==\n-----END PUBLIC KEY-----\n"
+        "wrappedKeyBase64": "jSONBVVB+zpOvhuWopDWSq4l7yziXl+zaq78qfZDIBeA1aIFmYnC8OZFMg9/yoq2Vh7HfCFcZ7drmQri",
+        "sessionPublicKeyPEM": "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEijTLkZn24jRedHjfAhd4/zX0CqVh\nB4L1l1kPQXc87DJrkKJfifvb3cy3Zjx9keOl1qXXyqVJxHRdYK/jx89l1A==\n-----END PUBLIC KEY-----\n"
       }
     }
     """#

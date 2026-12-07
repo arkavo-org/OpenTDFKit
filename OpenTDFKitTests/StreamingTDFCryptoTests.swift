@@ -147,7 +147,7 @@ final class StreamingTDFCryptoTests: XCTestCase {
             kid: "ec-kid-1",
             keyType: .ecP256,
         )
-        let policy = try TDFPolicy(json: Data(#"{"uuid":"1234","body":{"dataAttributes":[]}}"#.utf8))
+        let policy = try TDFPolicy(json: Data(#"{"uuid":"4e70c6e2-6289-43be-ab4e-bc204d7e5f33","body":{"dataAttributes":[]}}"#.utf8))
         let config = TDFEncryptionConfiguration(kas: kas, policy: policy)
 
         let result = try TDFEncryptor().encryptFileStreaming(
@@ -190,7 +190,7 @@ final class StreamingTDFCryptoTests: XCTestCase {
             kid: "ec-kid-1",
             keyType: .ecP256,
         )
-        let policy = try TDFPolicy(json: Data(#"{"uuid":"1234","body":{"dataAttributes":[]}}"#.utf8))
+        let policy = try TDFPolicy(json: Data(#"{"uuid":"4e70c6e2-6289-43be-ab4e-bc204d7e5f33","body":{"dataAttributes":[]}}"#.utf8))
         let config = TDFEncryptionConfiguration(kas: kas, policy: policy)
 
         let result = try TDFEncryptor().encryptFileStreaming(
@@ -237,7 +237,7 @@ final class StreamingTDFCryptoTests: XCTestCase {
             kid: "ec-kid-1",
             keyType: .ecP256,
         )
-        let policy = try TDFPolicy(json: Data(#"{"uuid":"1234","body":{"dataAttributes":[]}}"#.utf8))
+        let policy = try TDFPolicy(json: Data(#"{"uuid":"4e70c6e2-6289-43be-ab4e-bc204d7e5f33","body":{"dataAttributes":[]}}"#.utf8))
         let config = TDFEncryptionConfiguration(kas: kas, policy: policy)
 
         let result = try TDFEncryptor().encryptFileStreaming(
@@ -307,7 +307,7 @@ final class StreamingTDFCryptoTests: XCTestCase {
             kid: "ec-kid-empty",
             keyType: .ecP256,
         )
-        let policy = try TDFPolicy(json: Data(#"{"uuid":"1234","body":{"dataAttributes":[]}}"#.utf8))
+        let policy = try TDFPolicy(json: Data(#"{"uuid":"4e70c6e2-6289-43be-ab4e-bc204d7e5f33","body":{"dataAttributes":[]}}"#.utf8))
         let config = TDFEncryptionConfiguration(kas: kas, policy: policy)
 
         let result = try TDFEncryptor().encryptFileStreaming(
@@ -329,7 +329,7 @@ final class StreamingTDFCryptoTests: XCTestCase {
 
     func testECContainerDecryptFallsBackAcrossSameSplitKAOs() throws {
         let kasKey = P256.KeyAgreement.PrivateKey()
-        let policy = try TDFPolicy(json: Data(#"{"uuid":"fallback-test","body":{"dataAttributes":[]}}"#.utf8))
+        let policy = try TDFPolicy(json: Data(#"{"uuid":"aed62c48-c8ef-4914-81ae-1286ad3ebf99","body":{"dataAttributes":[]}}"#.utf8))
         let plaintext = Data("secret payload".utf8)
         let kasURL = URL(string: "https://kas.example.com")!
 
@@ -407,7 +407,7 @@ final class StreamingTDFCryptoTests: XCTestCase {
             kid: "ec-kid-ct",
             keyType: .ecP256,
         )
-        let policy = try TDFPolicy(json: Data(#"{"uuid":"ct-tamper","body":{"dataAttributes":[]}}"#.utf8))
+        let policy = try TDFPolicy(json: Data(#"{"uuid":"bfe73d59-d9f0-4a25-92bf-2397be4fc0aa","body":{"dataAttributes":[]}}"#.utf8))
         let config = TDFEncryptionConfiguration(kas: kas, policy: policy)
 
         let result = try TDFEncryptor().encryptFileStreaming(

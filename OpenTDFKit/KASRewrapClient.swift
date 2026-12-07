@@ -738,15 +738,22 @@ public final class KASRewrapClient: KASRewrapClientProtocol, Sendable {
     }
 
     /// One manifest's rewrap entry: its key access objects for this KAS
-    /// (`keyAccessEntries`, ids `kao-<i>`) under its policy, sent as `policyID`.
+    /// (`keyAccessEntries`, ids `kao-<i>`) under its policy, sent with the
+    /// request id `requestID`. That id only pairs the response with the
+    /// request; it is not the Policy ID, which stays in the policy body.
+    /// - Throws: `KASRewrapError.invalidPolicyID` for a policy without a
+    ///   hyphenated UUID `uuid`, which a KAS refuses.
     func standardPolicyRequest(
         manifest: TDFManifest,
         keyAccessEntries: [TDFKeyAccessObject],
-        policyID: String = "policy",
+        requestID: String = "policy",
     ) throws -> StandardPolicyRequest {
         let policyBody = manifest.encryptionInformation.policy
         guard !policyBody.isEmpty, Data(base64Encoded: policyBody) != nil else {
             throw KASRewrapError.invalidTDFRequest("Policy must be non-empty base64")
+        }
+        guard (try? manifest.encryptionInformation.policyID) != nil else {
+            throw KASRewrapError.invalidPolicyID
         }
 
         var wrappers: [StandardKeyAccessObjectWrapper] = []
@@ -789,7 +796,7 @@ public final class KASRewrapClient: KASRewrapClientProtocol, Sendable {
 
         return StandardPolicyRequest(
             keyAccessObjects: wrappers,
-            policy: Policy(id: policyID, body: policyBody),
+            policy: Policy(id: requestID, body: policyBody),
             algorithm: algorithm.rawValue,
         )
     }
@@ -1528,6 +1535,10 @@ public enum KASRewrapError: Error, CustomStringConvertible {
     /// A `202`'s `Location` is not on the KAS's origin; the bearer token is not
     /// sent there.
     case unsafeLocation(String)
+    /// The manifest's policy is not base64 of a JSON object whose `uuid` is a
+    /// hyphenated 8-4-4-4-12 UUID (see `TDFPolicyID`), which a KAS refuses;
+    /// nothing was sent.
+    case invalidPolicyID
 
     public var description: String {
         switch self {
@@ -1571,6 +1582,8 @@ public enum KASRewrapError: Error, CustomStringConvertible {
             "KAS answered 202 without a Location to poll"
         case let .unsafeLocation(location):
             "Refusing to poll \(location.prefix(200)): not the KAS's origin"
+        case .invalidPolicyID:
+            "Policy 'uuid' is not a hyphenated UUID (8-4-4-4-12 hex digits); nothing was sent"
         }
     }
 }
