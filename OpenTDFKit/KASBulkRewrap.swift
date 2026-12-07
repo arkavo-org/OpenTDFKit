@@ -24,9 +24,6 @@ public enum BulkRewrapFailure: String, Sendable, Equatable, CustomStringConverti
     /// The manifest splits its key across more than one split ID, so this KAS
     /// alone cannot yield the DEK. Use `rewrapAndUnwrapTDFShares` at each KAS.
     case splitKey
-    /// The manifest's policy `uuid` is not a hyphenated 8-4-4-4-12 UUID (see
-    /// `TDFPolicyID`), which a KAS refuses.
-    case invalidPolicyID
     /// The manifest's policy or a wrapped key is not valid base64, or it has
     /// more `mlkem-wrapped` key access objects for this KAS than one request may
     /// carry (`BulkRewrapOptions.maxMLKEMKeyAccessObjectsPerRequest`).
@@ -382,16 +379,11 @@ extension KASRewrapClient {
         guard Set(manifest.encryptionInformation.keyAccess.map { $0.sid ?? "" }).count <= 1 else {
             return .unsendable(.splitKey)
         }
-        let request: KASRewrapClient.StandardPolicyRequest
-        do {
-            request = try standardPolicyRequest(
-                manifest: manifest,
-                keyAccessEntries: keyAccessEntries,
-                requestID: "policy-\(index)",
-            )
-        } catch KASRewrapError.invalidPolicyID {
-            return .unsendable(.invalidPolicyID)
-        } catch {
+        guard let request = try? standardPolicyRequest(
+            manifest: manifest,
+            keyAccessEntries: keyAccessEntries,
+            requestID: "policy-\(index)",
+        ) else {
             return .unsendable(.invalidManifest)
         }
         return .ready(BulkEntry(index: index, request: request, usesMLKEM: !mlkem.isEmpty))

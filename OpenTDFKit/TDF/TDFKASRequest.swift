@@ -58,11 +58,21 @@ public extension TDFKAS {
             /// The policy body as sent; the binding `TDFKAS.rewrap` checks is over
             /// this text.
             public let policyBase64: String
-            /// The body's Policy ID, lowercase, for matching against your own
-            /// records; `nil` when its `uuid` is not a hyphenated UUID, and
-            /// `TDFKAS.rewrap` then refuses every key access object under it.
-            public let policyID: TDFPolicyID?
             public let keyAccessObjects: [KeyAccessEntry]
+
+            /// The request id; renamed `requestID`. It is not the Policy ID
+            /// (`policyID`).
+            @available(*, deprecated, renamed: "requestID")
+            public var policyId: String {
+                requestID
+            }
+
+            /// The body's Policy ID, lowercase, read when you ask for it; `nil`
+            /// when the body has none (see `TDFPolicyID`). Nothing here or in
+            /// `TDFKAS.rewrap` requires one: a KAS that does calls this.
+            public var policyID: TDFPolicyID? {
+                try? TDFPolicyID(policyBase64: policyBase64)
+            }
         }
 
         public struct KeyAccessEntry: Sendable {
@@ -158,7 +168,6 @@ public extension TDFKAS {
             return RewrapRequest.Policy(
                 requestID: request.policy.id,
                 policyBase64: request.policy.body,
-                policyID: try? TDFPolicyID(policyBase64: request.policy.body),
                 keyAccessObjects: request.keyAccessObjects.map {
                     RewrapRequest.KeyAccessEntry(id: $0.keyAccessObjectId, keyAccessObject: $0.keyAccessObject)
                 },

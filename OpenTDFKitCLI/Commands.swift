@@ -157,7 +157,11 @@ enum Commands {
 
         let enc = manifest.encryptionInformation
         print("\nEncryption Information:")
-        try print("  Policy ID: \(enc.policyID)")
+        if let policyID = try? enc.policyID {
+            print("  Policy ID: \(policyID)")
+        } else {
+            print("  Policy ID: none (the policy 'uuid' is not a hyphenated UUID)")
+        }
         print("  Type: \(enc.type.rawValue)")
         print("  Key Access Objects: \(enc.keyAccess.count)")
         print("  Symmetric Algorithm: \(enc.method.algorithm)")

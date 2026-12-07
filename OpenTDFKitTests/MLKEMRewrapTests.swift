@@ -330,25 +330,25 @@ final class MLKEMRewrapTests: XCTestCase {
         XCTAssertEqual(requests.map(\.mlkemObjects), [8, 2])
     }
 
-    /// An ML-KEM TDF whose policy `uuid` is not a hyphenated UUID fails
-    /// locally and is left out of the ML-KEM request; the rest go as usual.
-    func testBulkRewrapLeavesOutMLKEMTDFWithMalformedPolicyID() async throws {
+    /// The client does not read the Policy ID: an ML-KEM TDF whose policy
+    /// `uuid` is not a hyphenated UUID is sent like any other, and the KAS
+    /// decides.
+    func testBulkRewrapSendsMLKEMTDFWhateverItsPolicyID() async throws {
         let kas = try FakeMLKEMKAS()
         let deks = Self.keys(3)
-        var malformed = try mlkemTDF(kas, deks[1])
-        malformed.encryptionInformation.policy = Data(
-            #"{"uuid":"0f8fad5bd9cb469fa16570867728950e","body":{"dataAttributes":[],"dissem":[]}}"#.utf8,
-        ).base64EncodedString()
+        var unhyphenated = try mlkemTDF(kas, deks[1])
+        let policy = Data(#"{"uuid":"0f8fad5bd9cb469fa16570867728950e","body":{"dataAttributes":[],"dissem":[]}}"#.utf8)
+        unhyphenated.encryptionInformation.policy = policy.base64EncodedString()
+        unhyphenated.encryptionInformation.keyAccess[0].policyBinding = TDFCrypto.policyBinding(
+            policy: policy, symmetricKey: deks[1],
+        )
         let outcomes = try await makeClient(kas).rewrapAndUnwrapTDFs([
-            mlkemTDF(kas, deks[0]), malformed, ecTDF(kas, deks[2]),
+            mlkemTDF(kas, deks[0]), unhyphenated, ecTDF(kas, deks[2]),
         ])
-        XCTAssertEqual(Self.opened(outcomes), [Self.bytes(deks[0]), nil, Self.bytes(deks[2])])
-        guard case .failed(.invalidPolicyID) = outcomes[1] else {
-            return XCTFail("expected .failed(.invalidPolicyID), got \(outcomes[1])")
-        }
+        XCTAssertEqual(Self.opened(outcomes), deks.map(Self.bytes))
         let requests = await kas.requests
         XCTAssertEqual(requests.map(\.clientKey), [.mlkem1024, .p256])
-        XCTAssertEqual(requests.map(\.mlkemObjects), [1, 0])
+        XCTAssertEqual(requests.map(\.mlkemObjects), [2, 0])
     }
 
     /// The ML-KEM requests go first, then the one P-256 request; the outcomes
@@ -549,7 +549,7 @@ final class MLKEMRewrapTests: XCTestCase {
             XCTAssertEqual($0 as? TDFKASError, .policyBindingRefused)
         }
         XCTAssertThrowsError(try rewrap(object, policy: Data("{}".utf8).base64EncodedString())) {
-            XCTAssertEqual($0 as? TDFKASError, .invalidPolicyID)
+            XCTAssertEqual($0 as? TDFKASError, .policyBindingRefused)
         }
         XCTAssertThrowsError(try rewrap(kas.ecObject(dek, sid: nil), policy: Self.policyBase64)) {
             XCTAssertEqual($0 as? TDFKASError, .unsupportedKeyAccessType("ec-wrapped"))

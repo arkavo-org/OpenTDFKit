@@ -50,6 +50,26 @@ final class TDFKASResponseTests: XCTestCase {
         XCTAssertEqual(decoded.responses[0].results[0].metadata, metadata)
     }
 
+    /// The 6.0.1 spelling still builds the same response: `policyId` is the
+    /// wire field either way.
+    @available(*, deprecated)
+    func testDeprecatedPolicyIdSpellingBuildsTheSameResponse() throws {
+        let result = TDFKAS.KeyAccessResult(keyAccessObjectId: "kao-0", status: .fail, kasWrappedKey: nil,
+                                            error: "ACCESS_REVOKED", metadata: [:])
+        let old = TDFKAS.PolicyResponse(policyId: "policy-3", results: [result])
+        XCTAssertEqual(old.policyId, "policy-3")
+        XCTAssertEqual(old.requestID, "policy-3")
+        let oldBody = try TDFKAS.rewrapResponseBody(sessionPublicKey: nil, responses: [old])
+        let newBody = try TDFKAS.rewrapResponseBody(sessionPublicKey: nil, responses: [
+            TDFKAS.PolicyResponse(requestID: "policy-3", results: [result]),
+        ])
+        XCTAssertEqual(oldBody, newBody)
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: newBody) as? [String: Any])
+        let response = try XCTUnwrap((json["responses"] as? [[String: Any]])?.first)
+        XCTAssertEqual(response["policyId"] as? String, "policy-3")
+        XCTAssertNil(response["requestID"])
+    }
+
     func testDenyWithoutSessionKey() throws {
         let body = try TDFKAS.rewrapResponseBody(sessionPublicKey: nil, responses: [
             TDFKAS.PolicyResponse(requestID: "policy", results: [

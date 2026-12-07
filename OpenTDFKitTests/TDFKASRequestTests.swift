@@ -38,9 +38,10 @@ final class TDFKASRequestTests: XCTestCase {
         try assertJSONEqual(request.extensions["arkavo"], Self.arkavoExtension)
     }
 
-    /// Each policy's Policy ID is read in either case and handed out lowercase;
-    /// a policy without one still parses, with `policyID` nil, so the KAS can
-    /// refuse just that policy's key access objects.
+    /// Every policy verifies whatever its Policy ID; `policyID` reads it on
+    /// request, in either case, handed out lowercase, or `nil`. The deprecated
+    /// `policyId` is still the request id.
+    @available(*, deprecated)
     func testPolicyIDIsReadPerPolicy() throws {
         func policy(_ id: String, _ uuid: String) throws -> [String: Any] {
             try ["policy": ["id": id, "body": Data(#"{"uuid":"\#(uuid)","body":{}}"#.utf8).base64EncodedString()],
@@ -60,6 +61,7 @@ final class TDFKASRequestTests: XCTestCase {
         XCTAssertEqual(request.policies.map(\.policyID?.rawValue), [
             "0f8fad5b-d9cb-469f-a165-70867728950e", "0f8fad5b-d9cb-469f-a165-70867728950e", nil,
         ])
+        XCTAssertEqual(request.policies.map(\.policyId), ["a", "b", "c"])
     }
 
     func testExtensionRoundTripsUnicodeAndSlashes() throws {

@@ -61,16 +61,13 @@ public enum TDFKAS {
     ///   - kasPrivateKey: The KAS private key the object was wrapped to.
     ///   - receiverPublicKey: The receiver's P-256 public key.
     /// - Returns: The sealed share and the session public key.
-    /// - Throws: `TDFKASError` (`.invalidPolicyID`, before any key is used, for
-    ///   a policy whose `uuid` is not a hyphenated UUID); a CryptoKit error
-    ///   only if sealing itself fails.
+    /// - Throws: `TDFKASError`; a CryptoKit error only if sealing itself fails.
     public static func rewrap(
         keyAccessObject: TDFKeyAccessObject,
         policyBase64: String,
         kasPrivateKey: P256.KeyAgreement.PrivateKey,
         receiverPublicKey: P256.KeyAgreement.PublicKey,
     ) throws -> RewrapResult {
-        try checkPolicyID(policyBase64)
         guard keyAccessObject.type == .ecWrapped else {
             throw TDFKASError.unsupportedKeyAccessType(keyAccessObject.type.rawValue)
         }
@@ -181,13 +178,6 @@ public enum TDFKAS {
         }
     }
 
-    /// Refuses a policy without a readable Policy ID, as the platform KAS does.
-    static func checkPolicyID(_ policyBase64: String) throws {
-        guard (try? TDFPolicyID(policyBase64: policyBase64)) != nil else {
-            throw TDFKASError.invalidPolicyID
-        }
-    }
-
     /// Spec-form binding only: `alg` is `HS256` (empty means `HS256`, OpenTDF
     /// spec PR #70) and `hash` is Base64 of the raw 32-byte
     /// `HMAC-SHA256(share, policyBase64)`, compared in constant time. go's
@@ -242,9 +232,6 @@ public enum TDFKASError: Error, CustomStringConvertible, Equatable {
     case requestSignatureInvalid
     /// A Rewrap response result is inconsistent; the value names the problem.
     case invalidResult(String)
-    /// The policy is not base64 of a JSON object whose `uuid` is a hyphenated
-    /// 8-4-4-4-12 UUID (see `TDFPolicyID`).
-    case invalidPolicyID
 
     public var description: String {
         switch self {
@@ -272,8 +259,6 @@ public enum TDFKASError: Error, CustomStringConvertible, Equatable {
             "Signed request token signature is invalid"
         case let .invalidResult(problem):
             "Invalid Rewrap result: \(problem)"
-        case .invalidPolicyID:
-            "Policy 'uuid' is not a hyphenated UUID (8-4-4-4-12 hex digits)"
         }
     }
 }
