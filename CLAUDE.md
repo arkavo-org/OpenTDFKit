@@ -16,7 +16,7 @@ Add OpenTDFKit to your `Package.swift`:
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/arkavo-org/OpenTDFKit.git", from: "6.0.0")
+    .package(url: "https://github.com/arkavo-org/OpenTDFKit.git", from: "7.0.0")
 ]
 ```
 
