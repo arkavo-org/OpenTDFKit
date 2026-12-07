@@ -91,11 +91,11 @@ public enum TDFPolicyError: Error, CustomStringConvertible, Equatable {
     public var description: String {
         switch self {
         case .invalidJSON:
-            "Policy must be a JSON object with no repeated member names and no other spelling of 'uuid'"
+            "Policy must be a JSON object (base64 in a manifest) with no repeated member names and no other spelling of 'uuid'"
         case .missingUUID:
             "Policy must contain 'uuid' field"
         case .invalidUUID:
-            "Policy 'uuid' must be a hyphenated UUID (8-4-4-4-12 hex digits), written in lowercase"
+            "Policy 'uuid' must be a hyphenated UUID (8-4-4-4-12 hex digits; writers use lowercase)"
         case .missingBody:
             "Policy must contain 'body' field"
         case .emptyPolicy:
@@ -704,7 +704,6 @@ public struct TDFDecryptor {
         let reader = try TDFArchiveReader(url: inputURL)
         let manifest = try reader.manifest()
         let encryptionInfo = manifest.encryptionInformation
-        try Self.checkPolicyID(encryptionInfo)
 
         let (symmetricKey, policyBindingAlreadyVerified) = try resolveKey(encryptionInfo)
 
@@ -855,7 +854,6 @@ public struct TDFDecryptor {
     }
 
     public func decrypt(container: TDFContainer, privateKeyPEM: String) throws -> Data {
-        try Self.checkPolicyID(container.manifest.encryptionInformation)
         let symmetricKey = try unwrapDEK(
             encryptionInformation: container.manifest.encryptionInformation,
             privateKeyPEM: privateKeyPEM,
@@ -874,7 +872,6 @@ public struct TDFDecryptor {
     /// into the DEK, and verifies payload integrity before returning plaintext.
     public func decrypt(container: TDFContainer, keyShares: [TDFKeyShare]) throws -> Data {
         let encryptionInfo = container.manifest.encryptionInformation
-        try Self.checkPolicyID(encryptionInfo)
         let keyAccess = encryptionInfo.keyAccess
         guard !keyAccess.isEmpty else {
             throw TDFDecryptError.policyBindingFailed
@@ -937,14 +934,6 @@ public struct TDFDecryptor {
             symmetricKey: SymmetricKey(data: dek),
             policyBindingAlreadyVerified: true,
         )
-    }
-
-    /// Refuses a manifest whose policy has no readable Policy ID, before any
-    /// key is used: what a KAS would refuse does not open offline either.
-    static func checkPolicyID(_ encryptionInformation: TDFEncryptionInformation) throws {
-        guard (try? encryptionInformation.policyID) != nil else {
-            throw TDFDecryptError.invalidPolicyID
-        }
     }
 
     /// Payload algorithms `decrypt` accepts. AES-128-GCM is only written by
@@ -1052,7 +1041,6 @@ public struct TDFDecryptor {
         makeError: (String) -> Error,
         decryptWithKey: (SymmetricKey) throws -> Data,
     ) throws -> Data {
-        try checkPolicyID(encryptionInfo)
         let keyAccess = encryptionInfo.keyAccess
         guard !keyAccess.isEmpty else {
             throw makeError("No key access objects found")
@@ -1117,7 +1105,6 @@ public struct TDFDecryptor {
         symmetricKey: SymmetricKey,
         policyBindingAlreadyVerified: Bool = false,
     ) throws -> Data {
-        try Self.checkPolicyID(encryptionInformation)
         let expectedBits = try Self.expectedKeyBitCount(for: encryptionInformation.method.algorithm)
         guard symmetricKey.bitCount == expectedBits else {
             throw TDFDecryptError.keySizeMismatch(expected: expectedBits, actual: symmetricKey.bitCount)
@@ -1299,9 +1286,6 @@ public enum TDFDecryptError: Error, CustomStringConvertible, Equatable {
     case keySizeMismatch(expected: Int, actual: Int)
     case unsupportedIntegrityAlgorithm(String)
     case unsupportedPayloadAlgorithm(String)
-    /// The manifest's policy is not base64 of a JSON object whose `uuid` is a
-    /// hyphenated 8-4-4-4-12 UUID (see `TDFPolicyID`); nothing was decrypted.
-    case invalidPolicyID
 
     public var description: String {
         switch self {
@@ -1323,8 +1307,6 @@ public enum TDFDecryptError: Error, CustomStringConvertible, Equatable {
             "Unsupported integrity algorithm: \(algorithm)"
         case let .unsupportedPayloadAlgorithm(algorithm):
             "Unsupported payload encryption algorithm: \(algorithm)"
-        case .invalidPolicyID:
-            "Policy 'uuid' is not a hyphenated UUID (8-4-4-4-12 hex digits)"
         }
     }
 }

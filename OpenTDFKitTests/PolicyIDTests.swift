@@ -3,10 +3,10 @@ import Foundation
 @testable import OpenTDFKit
 import XCTest
 
-/// The Policy ID rule: a policy's `uuid` is a hyphenated 8-4-4-4-12 UUID.
-/// Writers emit lowercase only; readers accept either case, hand out the
-/// lowercase form, and refuse anything else on every path, before any key is
-/// used. The policy bytes are never rewritten.
+/// The Policy ID: a policy's `uuid`, a hyphenated 8-4-4-4-12 UUID. Writers
+/// emit lowercase only; `TDFPolicyID` reads either case and hands out the
+/// lowercase form, on request. Readers open any TDF whose binding verifies,
+/// whatever its Policy ID. The policy bytes are never rewritten.
 final class PolicyIDTests: XCTestCase {
     static let lower = "0f8fad5b-d9cb-469f-a165-70867728950e"
     static let upper = "0F8FAD5B-D9CB-469F-A165-70867728950E"
@@ -168,7 +168,7 @@ final class PolicyIDTests: XCTestCase {
     /// Policy ID reads lowercase and its policy text is left as it was.
     func testUppercaseUUIDStillOpens() throws {
         let encryption = try Self.encrypt()
-        let container = Self.rebind(encryption, uuid: Self.upper)
+        let container = Self.rebind(encryption, policyJSON: Self.policyJSON(uuid: Self.upper))
         XCTAssertEqual(
             try TDFDecryptor().decrypt(container: container, symmetricKey: encryption.symmetricKey),
             Self.plaintext,
@@ -180,21 +180,33 @@ final class PolicyIDTests: XCTestCase {
         )
     }
 
-    /// Each archive entry point refuses a malformed Policy ID even when the
-    /// binding verifies, and before any key is used: an unusable private key
-    /// or no key shares still give `.invalidPolicyID`.
-    func testArchiveDecryptorsRefuseMalformedPolicyID() throws {
+    /// Policies another writer could produce: no hyphenated UUID, no `uuid`,
+    /// a repeated member. Readers do not read the Policy ID, so each one opens
+    /// as it did in 6.0.1.
+    static let otherPolicies: [Data] = [
+        policyJSON(uuid: "u"),
+        policyJSON(uuid: "0f8fad5bd9cb469fa16570867728950e"),
+        policyJSON(uuid: ""),
+        Data(#"{"body":{"dataAttributes":[],"dissem":[]}}"#.utf8),
+        Data(#"{"uuid":"a","uuid":"b","body":{"dataAttributes":[],"dissem":[]}}"#.utf8),
+        Data("{}".utf8),
+    ]
+
+    /// Every archive entry point opens a TDF whatever its Policy ID, as long
+    /// as the binding verifies.
+    func testArchiveDecryptorsOpenAnyBoundPolicy() throws {
         let encryption = try Self.encrypt()
-        for uuid in ["u", "0f8fad5bd9cb469fa16570867728950e", ""] {
-            let container = Self.rebind(encryption, uuid: uuid)
+        for policy in Self.otherPolicies {
+            let label = String(decoding: policy, as: UTF8.self)
+            let container = Self.rebind(encryption, policyJSON: policy)
+            XCTAssertThrowsError(try container.manifest.encryptionInformation.policyID, label)
             let decryptor = TDFDecryptor()
-            Self.assertInvalidPolicyID(try decryptor.decrypt(container: container, symmetricKey: encryption.symmetricKey))
-            Self.assertInvalidPolicyID(try decryptor.decrypt(container: container, privateKeyPEM: "unused"))
-            Self.assertInvalidPolicyID(try decryptor.decrypt(container: container, keyShares: []))
-            Self.assertInvalidPolicyID(try decryptor.decrypt(
+            XCTAssertEqual(try decryptor.decrypt(container: container, symmetricKey: encryption.symmetricKey),
+                           Self.plaintext, label)
+            XCTAssertEqual(try decryptor.decrypt(
                 container: container,
                 keyShares: [TDFKeyShare(sid: nil, key: encryption.symmetricKey)],
-            ))
+            ), Self.plaintext, label)
 
             let directory = FileManager.default.temporaryDirectory
                 .appendingPathComponent("PolicyIDTests-\(UUID().uuidString)")
@@ -205,63 +217,54 @@ final class PolicyIDTests: XCTestCase {
             try TDFArchiveWriter().buildArchiveToFile(
                 manifest: container.manifest, payload: container.payload, outputURL: input,
             )
-            Self.assertInvalidPolicyID(try decryptor.decryptFile(
-                inputURL: input, outputURL: output, symmetricKey: encryption.symmetricKey,
-            ))
-            Self.assertInvalidPolicyID(try decryptor.decryptFile(
-                inputURL: input, outputURL: output, privateKeyPEM: "unused",
-            ))
-            XCTAssertFalse(FileManager.default.fileExists(atPath: output.path))
+            try decryptor.decryptFile(inputURL: input, outputURL: output, symmetricKey: encryption.symmetricKey)
+            XCTAssertEqual(try Data(contentsOf: output), Self.plaintext, label)
         }
     }
 
-    func testTDFJSONAndCBORDecryptorsRefuseMalformedPolicyID() throws {
+    func testTDFJSONAndCBORDecryptorsOpenAnyBoundPolicy() throws {
         let ecKey = P256.KeyAgreement.PrivateKey()
         let policy = try TDFPolicy(json: Self.policyJSON(uuid: Self.lower))
-        let badPolicy = Self.policyJSON(uuid: "u")
-
         let json = try TDFJSONBuilder()
             .kasURL(URL(string: "https://kas.example.com")!)
             .kasECPublicKey(ecKey.publicKey.pemRepresentation)
             .policy(policy)
             .encrypt(plaintext: Self.plaintext)
-        let badJSON = TDFJSONContainer(
-            envelope: TDFJSONEnvelope(
-                tdf: "json",
-                version: json.container.envelope.version,
-                manifest: TDFJSONManifest(encryptionInformation: Self.rebind(
-                    json.container.encryptionInformation, policyJSON: badPolicy, key: json.symmetricKey,
-                )),
-                payload: json.container.envelope.payload,
-            ),
-            payloadData: json.container.payloadData,
-        )
-        Self.assertInvalidPolicyID(try TDFJSONDecryptor().decrypt(container: badJSON, symmetricKey: json.symmetricKey))
-        Self.assertInvalidPolicyID(try TDFJSONDecryptor().decrypt(container: badJSON, privateKeyPEM: ecKey.pemRepresentation))
-
         let cbor = try TDFCBORBuilder()
             .kasURL(URL(string: "https://kas.example.com")!)
             .kasECPublicKey(ecKey.publicKey.pemRepresentation)
             .policy(policy)
             .encrypt(plaintext: Self.plaintext)
-        let badCBOR = TDFCBORContainer(envelope: TDFCBOREnvelope(
-            manifest: TDFCBORManifest(encryptionInformation: Self.rebind(
-                cbor.container.encryptionInformation, policyJSON: badPolicy, key: cbor.symmetricKey,
-            )),
-            payload: cbor.container.envelope.payload,
-        ))
-        Self.assertInvalidPolicyID(try TDFCBORDecryptor().decrypt(container: badCBOR, symmetricKey: cbor.symmetricKey))
-        Self.assertInvalidPolicyID(try TDFCBORDecryptor().decrypt(container: badCBOR, privateKeyPEM: ecKey.pemRepresentation))
 
-        // The same containers with an uppercase uuid open.
-        let upperPolicy = Self.policyJSON(uuid: Self.upper)
-        let upperCBOR = TDFCBORContainer(envelope: TDFCBOREnvelope(
-            manifest: TDFCBORManifest(encryptionInformation: Self.rebind(
-                cbor.container.encryptionInformation, policyJSON: upperPolicy, key: cbor.symmetricKey,
-            )),
-            payload: cbor.container.envelope.payload,
-        ))
-        XCTAssertEqual(try TDFCBORDecryptor().decrypt(container: upperCBOR, privateKeyPEM: ecKey.pemRepresentation), Self.plaintext)
+        for other in Self.otherPolicies + [Self.policyJSON(uuid: Self.upper)] {
+            let label = String(decoding: other, as: UTF8.self)
+            let otherJSON = TDFJSONContainer(
+                envelope: TDFJSONEnvelope(
+                    tdf: "json",
+                    version: json.container.envelope.version,
+                    manifest: TDFJSONManifest(encryptionInformation: Self.rebind(
+                        json.container.encryptionInformation, policyJSON: other, key: json.symmetricKey,
+                    )),
+                    payload: json.container.envelope.payload,
+                ),
+                payloadData: json.container.payloadData,
+            )
+            XCTAssertEqual(try TDFJSONDecryptor().decrypt(container: otherJSON, symmetricKey: json.symmetricKey),
+                           Self.plaintext, label)
+            XCTAssertEqual(try TDFJSONDecryptor().decrypt(container: otherJSON, privateKeyPEM: ecKey.pemRepresentation),
+                           Self.plaintext, label)
+
+            let otherCBOR = TDFCBORContainer(envelope: TDFCBOREnvelope(
+                manifest: TDFCBORManifest(encryptionInformation: Self.rebind(
+                    cbor.container.encryptionInformation, policyJSON: other, key: cbor.symmetricKey,
+                )),
+                payload: cbor.container.envelope.payload,
+            ))
+            XCTAssertEqual(try TDFCBORDecryptor().decrypt(container: otherCBOR, symmetricKey: cbor.symmetricKey),
+                           Self.plaintext, label)
+            XCTAssertEqual(try TDFCBORDecryptor().decrypt(container: otherCBOR, privateKeyPEM: ecKey.pemRepresentation),
+                           Self.plaintext, label)
+        }
     }
 
     // MARK: - TDFManifestBuilder
@@ -298,53 +301,63 @@ final class PolicyIDTests: XCTestCase {
 
     static let kasURL = "https://kas.example.com/kas"
 
-    /// Nothing is sent for a manifest whose Policy ID a KAS would refuse.
-    func testRewrapClientRefusesMalformedPolicyIDUnsent() async throws {
-        let kasKey = P256.KeyAgreement.PrivateKey()
-        let encryption = try Self.encrypt(kasURL: Self.kasURL, ecKey: kasKey)
-        let manifest = Self.rebind(encryption, uuid: "u").manifest
-        let transport = ScriptedTransport([])
-        let client = try KASRewrapClient(
-            configuration: .forKasConnect(Self.kasURL), oauthToken: "t", transport: transport,
-            signingKey: P256.Signing.PrivateKey(),
-        )
-
-        await Self.assertInvalidPolicyIDAsync { _ = try await client.rewrapAndUnwrapTDF(manifest: manifest) }
-        await Self.assertInvalidPolicyIDAsync { _ = try await client.rewrapAndUnwrapTDFShares(manifest: manifest) }
-        await Self.assertInvalidPolicyIDAsync {
-            _ = try await client.rewrapTDF(manifest: manifest, clientPrivateKey: P256.KeyAgreement.PrivateKey())
-        }
-        await Self.assertInvalidPolicyIDAsync {
-            _ = try client.prepareRewrap(manifest: manifest, clientPrivateKey: P256.KeyAgreement.PrivateKey())
-        }
-        await Self.assertInvalidPolicyIDAsync {
-            _ = try await client.rewrap(manifest: manifest, clientPrivateKey: P256.KeyAgreement.PrivateKey())
-        }
-        let sent = await transport.requests.count
-        XCTAssertEqual(sent, 0)
-    }
-
-    /// An uppercase uuid is sent, with the policy text unchanged; the KAS side
-    /// reads its Policy ID in lowercase. The request's `policy.id` is the
-    /// request id, not the Policy ID.
-    func testRewrapClientSendsUppercasePolicyUnchanged() throws {
+    /// Every client path sends the manifest's policy as it is, whatever its
+    /// Policy ID; the KAS decides. The request's `policy.id` is the request
+    /// id, not the Policy ID, and the KAS side reads the Policy ID only when
+    /// asked (`policyID`, lowercase, or `nil`).
+    func testRewrapClientSendsAnyPolicyUnchanged() async throws {
         let kasKey = P256.KeyAgreement.PrivateKey()
         let signingKey = P256.Signing.PrivateKey()
         let encryption = try Self.encrypt(kasURL: Self.kasURL, ecKey: kasKey)
-        let manifest = Self.rebind(encryption, uuid: Self.upper).manifest
-        let client = try KASRewrapClient(
-            configuration: .forKasConnect(Self.kasURL), oauthToken: "t", transport: ScriptedTransport([]),
-            signingKey: signingKey,
-        )
-        let prepared = try client.prepareRewrap(manifest: manifest, clientPrivateKey: P256.KeyAgreement.PrivateKey())
-        let request = try TDFKAS.verifyRewrapRequest(body: prepared.body, signingPublicKey: signingKey.publicKey)
-        let policy = try XCTUnwrap(request.policies.first)
-        XCTAssertEqual(policy.requestID, "policy")
-        XCTAssertEqual(policy.policyBase64, manifest.encryptionInformation.policy)
-        XCTAssertEqual(policy.policyID?.rawValue, Self.lower)
+        let cases = [(Self.policyJSON(uuid: Self.upper), Self.lower)] + Self.otherPolicies.map { ($0, nil as String?) }
+        for (policy, expectedID) in cases {
+            let label = String(decoding: policy, as: UTF8.self)
+            let manifest = Self.rebind(encryption, policyJSON: policy).manifest
+            let transport = ScriptedTransport([])
+            let client = try KASRewrapClient(
+                configuration: .forKasConnect(Self.kasURL), oauthToken: "t", transport: transport,
+                signingKey: signingKey,
+            )
+            let prepared = try client.prepareRewrap(manifest: manifest, clientPrivateKey: P256.KeyAgreement.PrivateKey())
+            // No replies are scripted, so each call fails after sending.
+            _ = try? await client.rewrapAndUnwrapTDF(manifest: manifest)
+            _ = try? await client.rewrapAndUnwrapTDFShares(manifest: manifest)
+            _ = try? await client.rewrapTDF(manifest: manifest, clientPrivateKey: P256.KeyAgreement.PrivateKey())
+            _ = try? await client.rewrap(manifest: manifest, clientPrivateKey: P256.KeyAgreement.PrivateKey())
+            _ = try? await client.rewrapAndUnwrapTDFs([manifest])
+
+            let request = try TDFKAS.verifyRewrapRequest(body: prepared.body, signingPublicKey: signingKey.publicKey)
+            let sent = try XCTUnwrap(request.policies.first, label)
+            XCTAssertEqual(sent.requestID, "policy", label)
+            XCTAssertEqual(sent.policyBase64, manifest.encryptionInformation.policy, label)
+            XCTAssertEqual(sent.policyID?.rawValue, expectedID, label)
+
+            // The other paths sign with their own request key; read the policy
+            // each one sent.
+            let bodies = await transport.requests.compactMap(\.body)
+            XCTAssertEqual(bodies.count, 5, label)
+            for body in bodies {
+                XCTAssertEqual(try Self.sentPolicyBodies(body), [manifest.encryptionInformation.policy], label)
+            }
+        }
     }
 
     // MARK: - Helpers
+
+    /// The `policy.body` of each request in a signed Rewrap body, read without
+    /// checking the signature.
+    static func sentPolicyBodies(_ body: Data) throws -> [String] {
+        let outer = try XCTUnwrap(JSONSerialization.jsonObject(with: body) as? [String: Any])
+        let token = try XCTUnwrap(outer["signed_request_token"] as? String)
+        var payload = String(token.split(separator: ".")[1])
+            .replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
+        payload += String(repeating: "=", count: (4 - payload.count % 4) % 4)
+        let claims = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(Data(base64Encoded: payload))) as? [String: Any])
+        let requestBody = try XCTUnwrap(claims["requestBody"] as? String)
+        let parsed = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(requestBody.utf8)) as? [String: Any])
+        let requests = try XCTUnwrap(parsed["requests"] as? [[String: Any]])
+        return try requests.map { try XCTUnwrap(($0["policy"] as? [String: Any])?["body"] as? String) }
+    }
 
     static let plaintext = Data("policy id".utf8)
 
@@ -363,13 +376,13 @@ final class PolicyIDTests: XCTestCase {
         return try TDFEncryptor().encrypt(plaintext: plaintext, configuration: TDFEncryptionConfiguration(kas: kas, policy: policy))
     }
 
-    /// `encryption`'s container with its policy replaced by one carrying
-    /// `uuid`, and every binding recomputed so it verifies: only the Policy ID
-    /// rule can refuse it. This is how another writer could produce it.
-    static func rebind(_ encryption: TDFEncryptionResult, uuid: String) -> TDFContainer {
+    /// `encryption`'s container with its policy replaced by `policyJSON`, and
+    /// every binding recomputed so it verifies, as another writer could
+    /// produce it.
+    static func rebind(_ encryption: TDFEncryptionResult, policyJSON: Data) -> TDFContainer {
         var manifest = encryption.container.manifest
         manifest.encryptionInformation = rebind(
-            manifest.encryptionInformation, policyJSON: policyJSON(uuid: uuid), key: encryption.symmetricKey,
+            manifest.encryptionInformation, policyJSON: policyJSON, key: encryption.symmetricKey,
         )
         return TDFContainer(manifest: manifest, payload: encryption.container.payload)
     }
@@ -388,29 +401,5 @@ final class PolicyIDTests: XCTestCase {
             return kao
         }
         return info
-    }
-
-    static func assertInvalidPolicyID(
-        _ expression: @autoclosure () throws -> some Any,
-        file: StaticString = #filePath,
-        line: UInt = #line,
-    ) {
-        XCTAssertThrowsError(try expression(), file: file, line: line) {
-            XCTAssertEqual($0 as? TDFDecryptError, .invalidPolicyID, "\($0)", file: file, line: line)
-        }
-    }
-
-    static func assertInvalidPolicyIDAsync(
-        file: StaticString = #filePath,
-        line: UInt = #line,
-        _ body: () async throws -> Void,
-    ) async {
-        do {
-            try await body()
-            XCTFail("expected KASRewrapError.invalidPolicyID", file: file, line: line)
-        } catch KASRewrapError.invalidPolicyID {
-        } catch {
-            XCTFail("expected KASRewrapError.invalidPolicyID, got \(error)", file: file, line: line)
-        }
     }
 }

@@ -48,6 +48,17 @@ public extension TDFKAS {
             self.requestID = requestID
             self.results = results
         }
+
+        @available(*, deprecated, renamed: "init(requestID:results:)")
+        public init(policyId: String, results: [KeyAccessResult]) {
+            self.init(requestID: policyId, results: results)
+        }
+
+        /// The request id; renamed `requestID`.
+        @available(*, deprecated, renamed: "requestID")
+        public var policyId: String {
+            requestID
+        }
     }
 
     /// Builds the Rewrap response body `KASRewrapClient` parses:

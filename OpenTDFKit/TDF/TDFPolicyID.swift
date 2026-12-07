@@ -6,10 +6,16 @@ import Foundation
 /// protected item everywhere (takedown, reports, catalog, logs, key release).
 ///
 /// The form is a hyphenated UUID: 36 ASCII characters, `-` at offsets 8, 13,
-/// 18 and 23, hex digits elsewhere. Readers accept either case and keep the
-/// lowercase form, so every comparison is on lowercase text. Writers emit
-/// lowercase only: `TDFPolicy(json:)` refuses anything else. The 32-digit,
+/// 18 and 23, hex digits elsewhere. This type reads either case and keeps the
+/// lowercase form, so every comparison is on lowercase text. The 32-digit,
 /// braced and `urn:uuid:` forms some UUID parsers accept are refused.
+///
+/// OpenTDFKit writes only this form, in lowercase (`TDFPolicy(json:)` refuses
+/// anything else), but reads any TDF: nothing in its read, decrypt or rewrap
+/// paths requires a Policy ID. A server or app that names or matches
+/// protected items by Policy ID should read it with
+/// `TDFEncryptionInformation.policyID` or `init(policyBase64:)` and refuse a
+/// TDF that has none.
 public struct TDFPolicyID: Hashable, Sendable, CustomStringConvertible {
     /// The lowercase hyphenated form.
     public let rawValue: String
@@ -117,7 +123,8 @@ public extension TDFPolicyID {
 }
 
 public extension TDFEncryptionInformation {
-    /// The Policy ID of this manifest's `policy`, lowercase.
+    /// The Policy ID of this manifest's `policy`, lowercase, read when you ask
+    /// for it; decrypting does not.
     /// - Throws: `TDFPolicyError` when the policy is not base64 of a JSON
     ///   object whose `uuid` is a hyphenated UUID (see
     ///   `TDFPolicyID.init(policyJSON:)`).
