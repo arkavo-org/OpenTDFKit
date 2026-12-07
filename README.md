@@ -10,9 +10,11 @@ Add OpenTDFKit to your `Package.swift`:
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/arkavo-org/OpenTDFKit.git", from: "6.0.0")
+    .package(url: "https://github.com/arkavo-org/OpenTDFKit.git", from: "7.0.0")
 ]
 ```
+
+Upgrading from 6.x: reading and decrypting are unchanged. Writers are stricter: `TDFPolicy(json:)` requires a lowercase hyphenated UUID `uuid` (generate one with `TDFPolicyID().rawValue`), and `TDFManifestBuilder.buildStandardManifest` / `buildMultiKASManifest` now throw, so add `try`. On-device KAS hosts: `policyId` on `TDFKAS.RewrapRequest.Policy` and `TDFKAS.PolicyResponse` is deprecated in favour of `requestID`. See [MIGRATION_GUIDE.md](MIGRATION_GUIDE.md#v700---writers-emit-a-hyphenated-lowercase-policy-id).
 
 ## Command Line Interface
 
