@@ -91,11 +91,11 @@ public enum TDFPolicyError: Error, CustomStringConvertible, Equatable {
     public var description: String {
         switch self {
         case .invalidJSON:
-            "Policy must be a JSON object with no repeated member names and no other spelling of 'uuid'"
+            "Policy must be a JSON object (base64 in a manifest) with no repeated member names and no other spelling of 'uuid'"
         case .missingUUID:
             "Policy must contain 'uuid' field"
         case .invalidUUID:
-            "Policy 'uuid' must be a hyphenated UUID (8-4-4-4-12 hex digits), written in lowercase"
+            "Policy 'uuid' must be a hyphenated UUID (8-4-4-4-12 hex digits; writers use lowercase)"
         case .missingBody:
             "Policy must contain 'body' field"
         case .emptyPolicy:
