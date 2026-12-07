@@ -12,7 +12,7 @@ final class TDFKASResponseTests: XCTestCase {
         let session = P256.KeyAgreement.PrivateKey().publicKey
         let wrapped = Data((0 ..< 60).map { UInt8($0) })
         let body = try TDFKAS.rewrapResponseBody(sessionPublicKey: session, responses: [
-            TDFKAS.PolicyResponse(policyId: "policy", results: [
+            TDFKAS.PolicyResponse(requestID: "policy", results: [
                 TDFKAS.KeyAccessResult(keyAccessObjectId: "kao-0", status: .permit, kasWrappedKey: wrapped,
                                        error: nil, metadata: ["arkavo.decision": .string("ZGVj")]),
                 TDFKAS.KeyAccessResult(keyAccessObjectId: "kao-1", status: .fail, kasWrappedKey: nil,
@@ -41,7 +41,7 @@ final class TDFKASResponseTests: XCTestCase {
             "a": .array([.string("one"), .number(2)]), "o": .object(["k": .bool(false)]),
         ]
         let body = try TDFKAS.rewrapResponseBody(sessionPublicKey: nil, responses: [
-            TDFKAS.PolicyResponse(policyId: "policy", results: [
+            TDFKAS.PolicyResponse(requestID: "policy", results: [
                 TDFKAS.KeyAccessResult(keyAccessObjectId: "kao-0", status: .fail, kasWrappedKey: nil,
                                        error: "ACCESS_DENIED", metadata: metadata),
             ]),
@@ -52,7 +52,7 @@ final class TDFKASResponseTests: XCTestCase {
 
     func testDenyWithoutSessionKey() throws {
         let body = try TDFKAS.rewrapResponseBody(sessionPublicKey: nil, responses: [
-            TDFKAS.PolicyResponse(policyId: "policy", results: [
+            TDFKAS.PolicyResponse(requestID: "policy", results: [
                 TDFKAS.KeyAccessResult(keyAccessObjectId: "kao-0", status: .fail, kasWrappedKey: nil,
                                        error: "ACCESS_REVOKED", metadata: [:]),
             ]),
@@ -71,7 +71,7 @@ final class TDFKASResponseTests: XCTestCase {
         for result in cases {
             XCTAssertThrowsError(try TDFKAS.rewrapResponseBody(
                 sessionPublicKey: P256.KeyAgreement.PrivateKey().publicKey,
-                responses: [TDFKAS.PolicyResponse(policyId: "policy", results: [result])],
+                responses: [TDFKAS.PolicyResponse(requestID: "policy", results: [result])],
             )) { error in
                 guard case .invalidResult = error as? TDFKASError else {
                     return XCTFail("expected invalidResult, got \(error)")
@@ -82,7 +82,7 @@ final class TDFKASResponseTests: XCTestCase {
 
     func testPermitWithoutSessionKeyRefused() {
         XCTAssertThrowsError(try TDFKAS.rewrapResponseBody(sessionPublicKey: nil, responses: [
-            TDFKAS.PolicyResponse(policyId: "policy", results: [
+            TDFKAS.PolicyResponse(requestID: "policy", results: [
                 TDFKAS.KeyAccessResult(keyAccessObjectId: "kao-0", status: .permit, kasWrappedKey: Data([1]),
                                        error: nil, metadata: [:]),
             ]),

@@ -92,6 +92,26 @@ final class KASBulkRewrapTests: XCTestCase {
         XCTAssertEqual(sentPolicies.count, 1, "only the answerable manifest reaches the KAS")
     }
 
+    /// A TDF whose policy `uuid` is not a hyphenated UUID fails locally and is
+    /// never sent; one with an uppercase uuid is sent with its policy unchanged.
+    func testMalformedPolicyIDFailsWithoutBeingSent() async throws {
+        func body(_ uuid: String) -> String {
+            Data(#"{"uuid":"\#(uuid)","body":{"dataAttributes":[],"dissem":[]}}"#.utf8).base64EncodedString()
+        }
+        let kas = FakeBulkKAS()
+        let outcomes = try await makeClient(kas).rewrapAndUnwrapTDFs([
+            makeManifest(dek: 1),
+            makeManifest(dek: 2, policyBody: body("0F8FAD5B-D9CB-469F-A165-70867728950E")),
+            makeManifest(dek: 3, policyBody: body("0f8fad5bd9cb469fa16570867728950e")),
+            makeManifest(dek: 4, policyBody: Data("{}".utf8).base64EncodedString()),
+        ])
+        XCTAssertEqual(outcomes.map(Self.describe), [
+            "permitted:01", "permitted:02", "failed:invalidPolicyID", "failed:invalidPolicyID",
+        ])
+        let sentPolicies = await kas.requests.flatMap(\.policyIDs)
+        XCTAssertEqual(sentPolicies.count, 2)
+    }
+
     /// A result for a KAO id this client never sent is ignored, even a permit.
     func testResultForUnsentKAOIsIgnored() async throws {
         let outcomes = try await makeClient(FakeBulkKAS()).rewrapAndUnwrapTDFs([
@@ -332,7 +352,7 @@ final class KASBulkRewrapTests: XCTestCase {
         padding: Int = 0,
         policyBody: String? = nil,
     ) -> TDFManifest {
-        let policyJSON = #"{"uuid":"u","body":{"dataAttributes":[],"dissem":[]},"mode":"\#(mode)","pad":"\#(String(repeating: "x", count: padding))"}"#
+        let policyJSON = #"{"uuid":"0f8fad5b-d9cb-469f-a165-70867728950e","body":{"dataAttributes":[],"dissem":[]},"mode":"\#(mode)","pad":"\#(String(repeating: "x", count: padding))"}"#
         let sidList = sids ?? kasURLs.map { _ in "split" }
         let urls = sids.map { Array(repeating: kasURLs[0], count: $0.count) } ?? kasURLs
         let keyAccess = zip(urls, sidList).map { url, sid in

@@ -79,7 +79,7 @@ final class DeveloperErgonomicsTests: XCTestCase {
         let policyBinding = TDFCrypto.policyBinding(policy: policyJSON, symmetricKey: symmetricKey)
         let wrappedKey = "test-wrapped-key"
 
-        let manifest = builder.buildStandardManifest(
+        let manifest = try builder.buildStandardManifest(
             wrappedKey: wrappedKey,
             kasURL: URL(string: "https://kas.example.com")!,
             policy: policyJSON.base64EncodedString(),
@@ -104,7 +104,7 @@ final class DeveloperErgonomicsTests: XCTestCase {
         let policyBinding = TDFCrypto.policyBinding(policy: policyJSON, symmetricKey: symmetricKey)
         let wrappedKey = "test-wrapped-key"
 
-        let manifest = builder.buildStandardManifest(
+        let manifest = try builder.buildStandardManifest(
             wrappedKey: wrappedKey,
             kasURL: URL(string: "https://kas.example.com")!,
             policy: policyJSON.base64EncodedString(),
@@ -143,7 +143,7 @@ final class DeveloperErgonomicsTests: XCTestCase {
             ),
         ]
 
-        let manifest = builder.buildMultiKASManifest(
+        let manifest = try builder.buildMultiKASManifest(
             keyAccessObjects: kasObjects,
             policy: policyJSON.base64EncodedString(),
             iv: "dGVzdC1pdg==",
@@ -221,7 +221,7 @@ final class DeveloperErgonomicsTests: XCTestCase {
     private func testPolicyJSON() -> Data {
         """
         {
-            "uuid": "test-uuid-\(UUID().uuidString)",
+            "uuid": "\(UUID().uuidString.lowercased())",
             "body": {
                 "dataAttributes": [],
                 "dissem": []

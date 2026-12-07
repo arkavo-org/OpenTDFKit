@@ -394,8 +394,9 @@ extension KASRewrapClient {
     /// result. Result `kao-<i>` takes the split ID of `keyAccessObjects[i]`. A
     /// result whose `kasWrappedKey` is not base64 is kept with no key (`share`
     /// then throws), so the other results and its metadata survive.
-    /// - Throws: `KASRewrapError.emptyResponse` when no result answers a key
-    ///   access object that was sent.
+    /// - Throws: `KASRewrapError.invalidResponse` when a result names a key
+    ///   access object that was not sent, or one already answered;
+    ///   `.emptyResponse` when there is no result.
     func answer(from data: Data, digest: Data, keyAccessObjects: [TDFKeyAccessObject]) throws -> RewrapAnswer {
         let response = try JSONDecoder().decode(RewrapResponse.self, from: data)
         let sessionPublicKey: P256.KeyAgreement.PublicKey?
@@ -408,27 +409,27 @@ extension KASRewrapClient {
         } else {
             sessionPublicKey = nil
         }
-        let results = try response.responses.flatMap { policy in
-            try policy.results.map { result in
-                let wrapped = (result.kasWrappedKey ?? result.entityWrappedKey).flatMap { Data(base64Encoded: $0) }
-                let index = result.keyAccessObjectId.hasPrefix("kao-")
-                    ? Int(result.keyAccessObjectId.dropFirst("kao-".count)) : nil
-                let sid = index.flatMap { keyAccessObjects.indices.contains($0) ? keyAccessObjects[$0].sid : nil }
-                return RewrapAnswer.KeyAccessResult(
+        let sentIndex = Dictionary(uniqueKeysWithValues: keyAccessObjects.indices.map { ("kao-\($0)", $0) })
+        var answered = Set<String>()
+        var results: [RewrapAnswer.KeyAccessResult] = []
+        for policy in response.responses {
+            for result in policy.results {
+                guard let index = sentIndex[result.keyAccessObjectId],
+                      answered.insert(result.keyAccessObjectId).inserted
+                else {
+                    throw KASRewrapError.invalidResponse
+                }
+                results.append(RewrapAnswer.KeyAccessResult(
                     keyAccessObjectId: result.keyAccessObjectId,
-                    sid: sid,
+                    sid: keyAccessObjects[index].sid,
                     status: result.status,
-                    kasWrappedKey: wrapped,
+                    kasWrappedKey: (result.kasWrappedKey ?? result.entityWrappedKey).flatMap { Data(base64Encoded: $0) },
                     error: result.error,
                     metadata: result.metadata ?? [:],
-                )
+                ))
             }
         }
-        let answersSentObject = results.contains { result in
-            result.keyAccessObjectId.hasPrefix("kao-")
-                && Int(result.keyAccessObjectId.dropFirst("kao-".count)).map(keyAccessObjects.indices.contains) == true
-        }
-        guard answersSentObject else {
+        guard !results.isEmpty else {
             throw KASRewrapError.emptyResponse
         }
         return RewrapAnswer(requestTokenDigest: digest, sessionPublicKey: sessionPublicKey, results: results)

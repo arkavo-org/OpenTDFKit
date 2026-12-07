@@ -157,6 +157,7 @@ enum Commands {
 
         let enc = manifest.encryptionInformation
         print("\nEncryption Information:")
+        try print("  Policy ID: \(enc.policyID)")
         print("  Type: \(enc.type.rawValue)")
         print("  Key Access Objects: \(enc.keyAccess.count)")
         print("  Symmetric Algorithm: \(enc.method.algorithm)")

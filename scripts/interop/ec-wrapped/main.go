@@ -31,6 +31,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"regexp"
 
 	"github.com/opentdf/platform/lib/ocrypto"
 )
@@ -85,13 +86,23 @@ func randomBytes(n int) []byte {
 	return b
 }
 
+// policyUUID returns a random version 4 UUID in the lowercase hyphenated
+// form a Policy ID takes.
+func policyUUID() string {
+	b := randomBytes(16)
+	b[6] = b[6]&0x0f | 0x40
+	b[8] = b[8]&0x3f | 0x80
+	h := hex.EncodeToString(b)
+	return h[0:8] + "-" + h[8:12] + "-" + h[12:16] + "-" + h[16:20] + "-" + h[20:]
+}
+
 func generate() fixture {
 	kas := must(ocrypto.NewECKeyPair(ocrypto.ECCModeSecp256r1))
 	kasPublicPEM := must(kas.PublicKeyInPemFormat())
 	dek := randomBytes(32)
 
 	policyJSON := fmt.Sprintf(`{"uuid":"%s","body":{"dataAttributes":[],"dissem":["interop@example.com"]}}`,
-		hex.EncodeToString(randomBytes(16)))
+		policyUUID())
 	policyBase64 := base64.StdEncoding.EncodeToString([]byte(policyJSON))
 
 	// Key access object: sdk/tdf.go generateWrapKeyWithEC.
@@ -141,6 +152,27 @@ func verify(path string) error {
 		return fmt.Errorf("reading %s: %w", path, err)
 	}
 	return verifyFixture(f)
+}
+
+var lowercasePolicyID = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+
+// checkPolicyID checks that the policy's uuid is a hyphenated 8-4-4-4-12 UUID
+// in lowercase, the form every writer emits.
+func checkPolicyID(policyBase64 string) error {
+	policyJSON, err := base64.StdEncoding.DecodeString(policyBase64)
+	if err != nil {
+		return fmt.Errorf("policy: %w", err)
+	}
+	var policy struct {
+		UUID *string `json:"uuid"`
+	}
+	if err := json.Unmarshal(policyJSON, &policy); err != nil {
+		return fmt.Errorf("policy: %w", err)
+	}
+	if policy.UUID == nil || !lowercasePolicyID.MatchString(*policy.UUID) {
+		return errors.New("policy uuid is not a lowercase hyphenated UUID")
+	}
+	return nil
 }
 
 func verifyFixture(f fixture) error {
@@ -203,6 +235,11 @@ func verifyFixture(f fixture) error {
 	}
 	if !bytes.Equal(share, dek) {
 		return errors.New("kao unwrapped to a different key")
+	}
+
+	// Policy ID: a writer emits the lowercase hyphenated form.
+	if err := checkPolicyID(f.PolicyBase64); err != nil {
+		return err
 	}
 
 	// Policy binding, spec form.

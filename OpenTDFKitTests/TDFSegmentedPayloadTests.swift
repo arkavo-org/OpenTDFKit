@@ -254,7 +254,7 @@ final class TDFSegmentedPayloadTests: XCTestCase {
             kid: "r1",
             keyType: .rsa,
         )
-        let policy = try TDFPolicy(json: Data(#"{"uuid":"segmented-test","body":{"dataAttributes":[],"dissem":[]}}"#.utf8))
+        let policy = try TDFPolicy(json: Data(#"{"uuid":"9dc51b37-b7de-4803-b09d-01759c2dae88","body":{"dataAttributes":[],"dissem":[]}}"#.utf8))
         return TDFEncryptionConfiguration(kas: kasInfo, policy: policy)
     }
 

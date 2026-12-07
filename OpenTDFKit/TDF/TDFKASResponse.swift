@@ -38,11 +38,14 @@ public extension TDFKAS {
 
     /// The results for one policy request.
     struct PolicyResponse: Sendable {
-        public let policyId: String
+        /// The request's `policy.id` (`RewrapRequest.Policy.requestID`), sent
+        /// back as `policyId` so the client can pair results with requests;
+        /// not the Policy ID.
+        public let requestID: String
         public let results: [KeyAccessResult]
 
-        public init(policyId: String, results: [KeyAccessResult]) {
-            self.policyId = policyId
+        public init(requestID: String, results: [KeyAccessResult]) {
+            self.requestID = requestID
             self.results = results
         }
     }
@@ -73,7 +76,7 @@ public extension TDFKAS {
             sessionPublicKey: sessionPublicKeyPEM,
             responses: responses.map { response in
                 try WireResponse.Policy(
-                    policyId: response.policyId,
+                    policyId: response.requestID,
                     results: response.results.map { result in
                         switch (result.status, result.kasWrappedKey) {
                         case (.permit, nil):

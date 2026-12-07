@@ -32,7 +32,7 @@ final class StandardTDFTests: XCTestCase {
         let symmetricKey = try TDFCrypto.generateSymmetricKey()
         let policyJSON = """
         {
-            "uuid": "test-uuid",
+            "uuid": "6a92e804-84ab-45d0-8d6a-de426f9a7b55",
             "body": {
                 "dataAttributes": [],
                 "dissem": []
@@ -174,7 +174,7 @@ final class StandardTDFTests: XCTestCase {
 
         let policy = try TDFPolicy(json: """
         {
-            "uuid": "test-policy",
+            "uuid": "2c5ea4c0-4067-41fc-8f2c-9a0f2b5c3d11",
             "body": {
                 "dataAttributes": [],
                 "dissem": []
@@ -255,7 +255,7 @@ final class StandardTDFTests: XCTestCase {
             keyAccess: [kasObject],
             method: method,
             integrityInformation: integrity,
-            policy: "test-policy".data(using: .utf8)!.base64EncodedString(),
+            policy: TestPolicy.base64,
         )
 
         let payload = TDFPayloadDescriptor(
@@ -557,7 +557,7 @@ final class StandardTDFTests: XCTestCase {
         )
 
         let policy = try TDFPolicy(json: """
-        {"uuid":"test","body":{"dataAttributes":[],"dissem":[]}}
+        {"uuid":"5f81d7f3-739a-44cf-bc5f-cd315e8f6a44","body":{"dataAttributes":[],"dissem":[]}}
         """.data(using: .utf8)!)
 
         let config = TDFEncryptionConfiguration(kas: kasInfo, policy: policy)
@@ -822,7 +822,7 @@ final class StandardTDFTests: XCTestCase {
         let keyPair = try generateTestRSAKeyPair()
         let kasInfo = TDFKasInfo(url: URL(string: "http://localhost:8080/kas")!, publicKeyPEM: keyPair.publicKeyPEM, kid: "perf-test", keyType: .rsa)
         let policy = try TDFPolicy(json: """
-        {"uuid":"perf-test","body":{"dataAttributes":[],"dissem":[]}}
+        {"uuid":"3d6fb5d1-5178-42ad-9a3d-ab1f3c6d4e22","body":{"dataAttributes":[],"dissem":[]}}
         """.data(using: .utf8)!)
         let config = TDFEncryptionConfiguration(kas: kasInfo, policy: policy)
         let encryptor = TDFEncryptor()
@@ -837,7 +837,7 @@ final class StandardTDFTests: XCTestCase {
         let keyPair = try generateTestRSAKeyPair()
         let kasInfo = TDFKasInfo(url: URL(string: "http://localhost:8080/kas")!, publicKeyPEM: keyPair.publicKeyPEM, kid: "perf-test", keyType: .rsa)
         let policy = try TDFPolicy(json: """
-        {"uuid":"perf-test","body":{"dataAttributes":[],"dissem":[]}}
+        {"uuid":"3d6fb5d1-5178-42ad-9a3d-ab1f3c6d4e22","body":{"dataAttributes":[],"dissem":[]}}
         """.data(using: .utf8)!)
         let config = TDFEncryptionConfiguration(kas: kasInfo, policy: policy)
         let encryptor = TDFEncryptor()
@@ -852,7 +852,7 @@ final class StandardTDFTests: XCTestCase {
         let keyPair = try generateTestRSAKeyPair()
         let kasInfo = TDFKasInfo(url: URL(string: "http://localhost:8080/kas")!, publicKeyPEM: keyPair.publicKeyPEM, kid: "perf-test", keyType: .rsa)
         let policy = try TDFPolicy(json: """
-        {"uuid":"perf-test","body":{"dataAttributes":[],"dissem":[]}}
+        {"uuid":"3d6fb5d1-5178-42ad-9a3d-ab1f3c6d4e22","body":{"dataAttributes":[],"dissem":[]}}
         """.data(using: .utf8)!)
         let config = TDFEncryptionConfiguration(kas: kasInfo, policy: policy)
         let encryptor = TDFEncryptor()
@@ -869,7 +869,7 @@ final class StandardTDFTests: XCTestCase {
         let keyPair = try generateTestRSAKeyPair()
         let kasInfo = TDFKasInfo(url: URL(string: "http://localhost:8080/kas")!, publicKeyPEM: keyPair.publicKeyPEM, kid: "perf-test", keyType: .rsa)
         let policy = try TDFPolicy(json: """
-        {"uuid":"perf-test","body":{"dataAttributes":[],"dissem":[]}}
+        {"uuid":"3d6fb5d1-5178-42ad-9a3d-ab1f3c6d4e22","body":{"dataAttributes":[],"dissem":[]}}
         """.data(using: .utf8)!)
         let config = TDFEncryptionConfiguration(kas: kasInfo, policy: policy)
         let encryptor = TDFEncryptor()
@@ -943,7 +943,7 @@ final class StandardTDFTests: XCTestCase {
 
         let policy = try TDFPolicy(json: """
         {
-            "uuid": "test-policy-128",
+            "uuid": "8cb40a26-a6cd-47f2-af8c-f0648b1c9d77",
             "body": {
                 "dataAttributes": [],
                 "dissem": []
@@ -996,7 +996,7 @@ final class StandardTDFTests: XCTestCase {
 
         let policy = try TDFPolicy(json: """
         {
-            "uuid": "test-policy-256",
+            "uuid": "7ba3f915-95bc-46e1-9e7b-ef537a0b8c66",
             "body": {
                 "dataAttributes": [],
                 "dissem": []
@@ -1070,7 +1070,7 @@ final class StandardTDFTests: XCTestCase {
         )
 
         let policy = try TDFPolicy(json: """
-        {"uuid":"test","body":{"dataAttributes":[],"dissem":[]}}
+        {"uuid":"5f81d7f3-739a-44cf-bc5f-cd315e8f6a44","body":{"dataAttributes":[],"dissem":[]}}
         """.data(using: .utf8)!)
 
         // Default configuration (no keySize specified) should use AES-256
@@ -1080,12 +1080,16 @@ final class StandardTDFTests: XCTestCase {
         XCTAssertEqual(config.keySize.algorithm, "AES-256-GCM")
     }
 
-    func testManifestBuilderWithAES128() {
+    private static let builderPolicyBase64 = Data(
+        #"{"uuid":"2c5ea4c0-4067-41fc-8f2c-9a0f2b5c3d11","body":{"dataAttributes":[],"dissem":[]}}"#.utf8,
+    ).base64EncodedString()
+
+    func testManifestBuilderWithAES128() throws {
         let builder = TDFManifestBuilder()
-        let manifest = builder.buildStandardManifest(
+        let manifest = try builder.buildStandardManifest(
             wrappedKey: "test-key",
             kasURL: URL(string: "http://localhost:8080/kas")!,
-            policy: "test-policy",
+            policy: Self.builderPolicyBase64,
             iv: Data(count: 12).base64EncodedString(),
             policyBinding: TDFPolicyBinding(alg: "HS256", hash: "test"),
             algorithm: "AES-128-GCM",
@@ -1098,12 +1102,12 @@ final class StandardTDFTests: XCTestCase {
         )
     }
 
-    func testManifestBuilderDefaultAlgorithm() {
+    func testManifestBuilderDefaultAlgorithm() throws {
         let builder = TDFManifestBuilder()
-        let manifest = builder.buildStandardManifest(
+        let manifest = try builder.buildStandardManifest(
             wrappedKey: "test-key",
             kasURL: URL(string: "http://localhost:8080/kas")!,
-            policy: "test-policy",
+            policy: Self.builderPolicyBase64,
             iv: Data(count: 12).base64EncodedString(),
             policyBinding: TDFPolicyBinding(alg: "HS256", hash: "test"),
         )
@@ -1120,7 +1124,7 @@ final class StandardTDFTests: XCTestCase {
     func testTDFJSONRoundTripWithECPrivateKey() throws {
         let keyPair = generateTestECKeyPair()
         let policy = try TDFPolicy(json: """
-        {"uuid":"test-policy","body":{"dataAttributes":[],"dissem":[]}}
+        {"uuid":"2c5ea4c0-4067-41fc-8f2c-9a0f2b5c3d11","body":{"dataAttributes":[],"dissem":[]}}
         """.data(using: .utf8)!)
 
         let result = try TDFJSONBuilder()
@@ -1141,7 +1145,7 @@ final class StandardTDFTests: XCTestCase {
     func testTDFCBORRoundTripWithECPrivateKey() throws {
         let keyPair = generateTestECKeyPair()
         let policy = try TDFPolicy(json: """
-        {"uuid":"test-policy","body":{"dataAttributes":[],"dissem":[]}}
+        {"uuid":"2c5ea4c0-4067-41fc-8f2c-9a0f2b5c3d11","body":{"dataAttributes":[],"dissem":[]}}
         """.data(using: .utf8)!)
 
         let result = try TDFCBORBuilder()
@@ -1167,7 +1171,7 @@ final class StandardTDFTests: XCTestCase {
     func testTDFCBORAlgorithmRoundTrip() throws {
         let keyPair = generateTestECKeyPair()
         let policy = try TDFPolicy(json: """
-        {"uuid":"test-policy","body":{"dataAttributes":[],"dissem":[]}}
+        {"uuid":"2c5ea4c0-4067-41fc-8f2c-9a0f2b5c3d11","body":{"dataAttributes":[],"dissem":[]}}
         """.data(using: .utf8)!)
 
         let result = try TDFCBORBuilder()
@@ -1185,7 +1189,7 @@ final class StandardTDFTests: XCTestCase {
     func testTDFCBORKeyAccessTypeRoundTrip() throws {
         let keyPair = generateTestECKeyPair()
         let policy = try TDFPolicy(json: """
-        {"uuid":"test-policy","body":{"dataAttributes":[],"dissem":[]}}
+        {"uuid":"2c5ea4c0-4067-41fc-8f2c-9a0f2b5c3d11","body":{"dataAttributes":[],"dissem":[]}}
         """.data(using: .utf8)!)
 
         let result = try TDFCBORBuilder()

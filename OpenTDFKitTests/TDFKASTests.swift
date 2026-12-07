@@ -100,14 +100,53 @@ final class TDFKASTests: XCTestCase {
 
     func testTamperedPolicyIsRefused() throws {
         let input = try Self.makeInput()
+        // Another well-formed policy: only the binding tells them apart.
+        assertRewrapFails(input, policyBase64: Self.policyJSON().base64EncodedString(), .policyBindingRefused)
+        // One character changed: the policy no longer parses.
         var characters = Array(input.policyBase64)
         characters[10] = characters[10] == "A" ? "B" : "A"
-        assertRewrapFails(input, policyBase64: String(characters), .policyBindingRefused)
+        assertRewrapFails(input, policyBase64: String(characters), .invalidPolicyID)
     }
 
     func testDecodedPolicyJSONIsRefused() throws {
         let input = try Self.makeInput()
-        assertRewrapFails(input, policyBase64: String(decoding: input.policyJSON, as: UTF8.self), .policyBindingRefused)
+        let decoded = String(decoding: input.policyJSON, as: UTF8.self)
+        assertRewrapFails(input, policyBase64: decoded, .invalidPolicyID)
+        // The binding is over the base64 text, so the decoded JSON fails it too.
+        XCTAssertThrowsError(try TDFKAS.verifyPolicyBinding(
+            input.kao.policyBinding, policyBase64: decoded, share: input.share,
+        )) { XCTAssertEqual($0 as? TDFKASError, .policyBindingRefused) }
+    }
+
+    /// The platform KAS's rule: the policy `uuid` is a hyphenated UUID in
+    /// either case; anything else is refused before any key is used, even with
+    /// a binding that verifies.
+    func testRewrapRefusesPolicyWithoutHyphenatedUUID() throws {
+        let share = SymmetricKey(size: .bits256)
+        func input(uuid: String) throws -> Input {
+            let json = Data(#"{"uuid":"\#(uuid)","body":{"dataAttributes":[],"dissem":[]}}"#.utf8)
+            let base = try Self.makeInput(share: share)
+            var kao = base.kao
+            kao.policyBinding = TDFCrypto.policyBinding(policy: json, symmetricKey: share)
+            return Input(share: share, kasKey: base.kasKey, policyJSON: json,
+                         policyBase64: json.base64EncodedString(), kao: kao)
+        }
+        let receiver = P256.KeyAgreement.PrivateKey()
+        for uuid in ["0f8fad5b-d9cb-469f-a165-70867728950e", "0F8FAD5B-D9CB-469F-A165-70867728950E"] {
+            let ok = try input(uuid: uuid)
+            let result = try ok.rewrap(to: receiver.publicKey)
+            XCTAssertEqual(
+                try Self.bytes(TDFKAS.unwrap(wrappedKey: result.wrappedKey, sessionPublicKey: result.sessionPublicKey,
+                                             receiverPrivateKey: receiver)),
+                Self.bytes(share), uuid,
+            )
+        }
+        for uuid in ["", "u", "0f8fad5bd9cb469fa16570867728950e", "{0f8fad5b-d9cb-469f-a165-70867728950e}",
+                     "urn:uuid:0f8fad5b-d9cb-469f-a165-70867728950e", " 0f8fad5b-d9cb-469f-a165-70867728950e"]
+        {
+            try assertRewrapFails(input(uuid: uuid), .invalidPolicyID)
+        }
+        try assertRewrapFails(Self.makeInput(), policyBase64: Data("{}".utf8).base64EncodedString(), .invalidPolicyID)
     }
 
     func testTamperedBindingHashIsRefused() throws {
@@ -373,7 +412,7 @@ final class TDFKASTests: XCTestCase {
     }
 
     static func policyJSON() -> Data {
-        Data(#"{"uuid":"\#(UUID().uuidString)","body":{"dataAttributes":[],"dissem":["user@example.com"]}}"#.utf8)
+        Data(#"{"uuid":"\#(UUID().uuidString.lowercased())","body":{"dataAttributes":[],"dissem":["user@example.com"]}}"#.utf8)
     }
 
     static func makeInput(share: SymmetricKey = SymmetricKey(size: .bits256)) throws -> Input {

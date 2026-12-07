@@ -38,11 +38,22 @@ public struct TDFKasInfo: Sendable {
     }
 }
 
+/// A policy to write into a TDF. The JSON bytes are kept exactly as given:
+/// they are what the policy binding covers.
 public struct TDFPolicy: Sendable {
     public let json: Data
+    /// The policy's `uuid`, which `init(json:)` requires in lowercase.
+    public let policyID: TDFPolicyID
 
+    /// - Throws: `TDFPolicyError.invalidJSON` when `json` is not a JSON object,
+    ///   repeats a member name in any object, or spells `uuid` in another case
+    ///   as well, `.missingUUID` when it has no
+    ///   `uuid`, `.invalidUUID` when `uuid` is not a string holding a lowercase
+    ///   hyphenated 8-4-4-4-12 UUID (an uppercase one is refused, not
+    ///   lowercased, since that would change the bytes), `.missingBody` or
+    ///   `.emptyPolicy`.
     public init(json: Data) throws {
-        try Self.validate(json)
+        policyID = try Self.validate(json)
         self.json = json
     }
 
@@ -50,37 +61,41 @@ public struct TDFPolicy: Sendable {
         json.base64EncodedString()
     }
 
-    private static func validate(_ policyJSON: Data) throws {
-        guard let policyObject = try? JSONSerialization.jsonObject(with: policyJSON) as? [String: Any] else {
-            throw TDFPolicyError.invalidJSON
+    private static func validate(_ policyJSON: Data) throws -> TDFPolicyID {
+        let uuid = try TDFPolicyID.uuidMember(of: policyJSON)
+        guard TDFPolicyID.isCanonical(uuid), let policyID = TDFPolicyID(uuid) else {
+            throw TDFPolicyError.invalidUUID
         }
-
-        guard policyObject["uuid"] != nil else {
-            throw TDFPolicyError.missingUUID
-        }
-
-        guard let body = policyObject["body"] as? [String: Any] else {
+        guard let policyObject = try? JSONSerialization.jsonObject(with: policyJSON) as? [String: Any],
+              let body = policyObject["body"] as? [String: Any]
+        else {
             throw TDFPolicyError.missingBody
         }
 
         if body["dataAttributes"] == nil, body["dissem"] == nil {
             throw TDFPolicyError.emptyPolicy
         }
+        return policyID
     }
 }
 
-public enum TDFPolicyError: Error, CustomStringConvertible {
+public enum TDFPolicyError: Error, CustomStringConvertible, Equatable {
     case invalidJSON
     case missingUUID
+    /// `uuid` is not a string holding a hyphenated 8-4-4-4-12 UUID, or, when
+    /// writing, is not in lowercase.
+    case invalidUUID
     case missingBody
     case emptyPolicy
 
     public var description: String {
         switch self {
         case .invalidJSON:
-            "Policy must be valid JSON object"
+            "Policy must be a JSON object with no repeated member names and no other spelling of 'uuid'"
         case .missingUUID:
             "Policy must contain 'uuid' field"
+        case .invalidUUID:
+            "Policy 'uuid' must be a hyphenated UUID (8-4-4-4-12 hex digits), written in lowercase"
         case .missingBody:
             "Policy must contain 'body' field"
         case .emptyPolicy:
@@ -689,6 +704,7 @@ public struct TDFDecryptor {
         let reader = try TDFArchiveReader(url: inputURL)
         let manifest = try reader.manifest()
         let encryptionInfo = manifest.encryptionInformation
+        try Self.checkPolicyID(encryptionInfo)
 
         let (symmetricKey, policyBindingAlreadyVerified) = try resolveKey(encryptionInfo)
 
@@ -839,6 +855,7 @@ public struct TDFDecryptor {
     }
 
     public func decrypt(container: TDFContainer, privateKeyPEM: String) throws -> Data {
+        try Self.checkPolicyID(container.manifest.encryptionInformation)
         let symmetricKey = try unwrapDEK(
             encryptionInformation: container.manifest.encryptionInformation,
             privateKeyPEM: privateKeyPEM,
@@ -857,6 +874,7 @@ public struct TDFDecryptor {
     /// into the DEK, and verifies payload integrity before returning plaintext.
     public func decrypt(container: TDFContainer, keyShares: [TDFKeyShare]) throws -> Data {
         let encryptionInfo = container.manifest.encryptionInformation
+        try Self.checkPolicyID(encryptionInfo)
         let keyAccess = encryptionInfo.keyAccess
         guard !keyAccess.isEmpty else {
             throw TDFDecryptError.policyBindingFailed
@@ -919,6 +937,14 @@ public struct TDFDecryptor {
             symmetricKey: SymmetricKey(data: dek),
             policyBindingAlreadyVerified: true,
         )
+    }
+
+    /// Refuses a manifest whose policy has no readable Policy ID, before any
+    /// key is used: what a KAS would refuse does not open offline either.
+    static func checkPolicyID(_ encryptionInformation: TDFEncryptionInformation) throws {
+        guard (try? encryptionInformation.policyID) != nil else {
+            throw TDFDecryptError.invalidPolicyID
+        }
     }
 
     /// Payload algorithms `decrypt` accepts. AES-128-GCM is only written by
@@ -1026,6 +1052,7 @@ public struct TDFDecryptor {
         makeError: (String) -> Error,
         decryptWithKey: (SymmetricKey) throws -> Data,
     ) throws -> Data {
+        try checkPolicyID(encryptionInfo)
         let keyAccess = encryptionInfo.keyAccess
         guard !keyAccess.isEmpty else {
             throw makeError("No key access objects found")
@@ -1090,6 +1117,7 @@ public struct TDFDecryptor {
         symmetricKey: SymmetricKey,
         policyBindingAlreadyVerified: Bool = false,
     ) throws -> Data {
+        try Self.checkPolicyID(encryptionInformation)
         let expectedBits = try Self.expectedKeyBitCount(for: encryptionInformation.method.algorithm)
         guard symmetricKey.bitCount == expectedBits else {
             throw TDFDecryptError.keySizeMismatch(expected: expectedBits, actual: symmetricKey.bitCount)
@@ -1271,6 +1299,9 @@ public enum TDFDecryptError: Error, CustomStringConvertible, Equatable {
     case keySizeMismatch(expected: Int, actual: Int)
     case unsupportedIntegrityAlgorithm(String)
     case unsupportedPayloadAlgorithm(String)
+    /// The manifest's policy is not base64 of a JSON object whose `uuid` is a
+    /// hyphenated 8-4-4-4-12 UUID (see `TDFPolicyID`); nothing was decrypted.
+    case invalidPolicyID
 
     public var description: String {
         switch self {
@@ -1292,6 +1323,8 @@ public enum TDFDecryptError: Error, CustomStringConvertible, Equatable {
             "Unsupported integrity algorithm: \(algorithm)"
         case let .unsupportedPayloadAlgorithm(algorithm):
             "Unsupported payload encryption algorithm: \(algorithm)"
+        case .invalidPolicyID:
+            "Policy 'uuid' is not a hyphenated UUID (8-4-4-4-12 hex digits)"
         }
     }
 }

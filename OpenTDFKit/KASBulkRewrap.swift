@@ -24,6 +24,9 @@ public enum BulkRewrapFailure: String, Sendable, Equatable, CustomStringConverti
     /// The manifest splits its key across more than one split ID, so this KAS
     /// alone cannot yield the DEK. Use `rewrapAndUnwrapTDFShares` at each KAS.
     case splitKey
+    /// The manifest's policy `uuid` is not a hyphenated 8-4-4-4-12 UUID (see
+    /// `TDFPolicyID`), which a KAS refuses.
+    case invalidPolicyID
     /// The manifest's policy or a wrapped key is not valid base64, or it has
     /// more `mlkem-wrapped` key access objects for this KAS than one request may
     /// carry (`BulkRewrapOptions.maxMLKEMKeyAccessObjectsPerRequest`).
@@ -281,7 +284,9 @@ struct BulkEntry {
     /// Whether it needs an ML-KEM-1024 client key; otherwise P-256.
     let usesMLKEM: Bool
 
-    var policyID: String {
+    /// The request id (`policy-<index>`) that pairs this entry's results with
+    /// it; not the Policy ID.
+    var requestID: String {
         request.policy.id
     }
 
@@ -377,11 +382,16 @@ extension KASRewrapClient {
         guard Set(manifest.encryptionInformation.keyAccess.map { $0.sid ?? "" }).count <= 1 else {
             return .unsendable(.splitKey)
         }
-        guard let request = try? standardPolicyRequest(
-            manifest: manifest,
-            keyAccessEntries: keyAccessEntries,
-            policyID: "policy-\(index)",
-        ) else {
+        let request: KASRewrapClient.StandardPolicyRequest
+        do {
+            request = try standardPolicyRequest(
+                manifest: manifest,
+                keyAccessEntries: keyAccessEntries,
+                requestID: "policy-\(index)",
+            )
+        } catch KASRewrapError.invalidPolicyID {
+            return .unsendable(.invalidPolicyID)
+        } catch {
             return .unsendable(.invalidManifest)
         }
         return .ready(BulkEntry(index: index, request: request, usesMLKEM: !mlkem.isEmpty))
@@ -478,7 +488,7 @@ extension KASRewrapClient {
         }
         return batch.map { entry in
             let sentIDs = Set(entry.request.keyAccessObjects.map(\.keyAccessObjectId))
-            let results = (resultsByPolicy[entry.policyID] ?? []).filter { sentIDs.contains($0.keyAccessObjectId) }
+            let results = (resultsByPolicy[entry.requestID] ?? []).filter { sentIDs.contains($0.keyAccessObjectId) }
             return (entry.index, Self.bulkOutcome(results, open: open))
         }
     }

@@ -116,7 +116,7 @@ final class KASRewrapPendingTests: XCTestCase {
         let encryption = try makeEncryption()
         let transport = try ScriptedTransport([.init(200, body: permitBody(for: encryption, plusFail: true))])
         let client = try makeClient(transport: transport)
-        let prepared = try client.prepareRewrap(manifest: encryption.container.manifest, clientPrivateKey: clientKey)
+        let prepared = try client.prepareRewrap(manifest: Self.withAlternative(encryption), clientPrivateKey: clientKey)
         guard case let .answered(answer) = try await client.submitRewrap(prepared) else {
             return XCTFail("expected answered")
         }
@@ -128,7 +128,7 @@ final class KASRewrapPendingTests: XCTestCase {
 
     func testDenyOnlyAnswerParses() async throws {
         let deny = try TDFKAS.rewrapResponseBody(sessionPublicKey: nil, responses: [
-            .init(policyId: "policy", results: [
+            .init(requestID: "policy", results: [
                 .init(keyAccessObjectId: "kao-0", status: .fail, kasWrappedKey: nil, error: "ACCESS_REVOKED",
                       metadata: ["arkavo.decision": .string("c2lnbmVk")]),
             ]),
@@ -327,15 +327,36 @@ final class KASRewrapPendingTests: XCTestCase {
     }
 
     func testEmptyAnswerThrows() async throws {
-        for body in [#"{"responses":[]}"#,
-                     #"{"responses":[{"policyId":"policy","results":[{"keyAccessObjectId":"kao-7","status":"fail"}]}]}"#]
-        {
+        let body = #"{"responses":[]}"#
+        let client = try makeClient(transport: ScriptedTransport([.init(200, body: Data(body.utf8))]))
+        let prepared = try client.prepareRewrap(manifest: makeManifest(), clientPrivateKey: clientKey)
+        do {
+            _ = try await client.submitRewrap(prepared)
+            XCTFail("expected emptyResponse")
+        } catch KASRewrapError.emptyResponse {}
+    }
+
+    /// A result for a key access object that was not sent, or one answered
+    /// twice, is refused, as `rewrapTDF` refuses it.
+    func testAnswerRefusesUnsentOrRepeatedKeyAccessObject() async throws {
+        func result(_ id: String) -> String {
+            #"{"keyAccessObjectId":"\#(id)","status":"fail"}"#
+        }
+        let bodies = [
+            #"{"responses":[{"policyId":"policy","results":[\#(result("kao-7"))]}]}"#,
+            #"{"responses":[{"policyId":"policy","results":[\#(result("kao-0")),\#(result("kao-1"))]}]}"#,
+            #"{"responses":[{"policyId":"policy","results":[\#(result("kao-00"))]}]}"#,
+            #"{"responses":[{"policyId":"policy","results":[\#(result("kao-+0"))]}]}"#,
+            #"{"responses":[{"policyId":"policy","results":[\#(result("kao-0")),\#(result("kao-0"))]}]}"#,
+            #"{"responses":[{"policyId":"policy","results":[\#(result("kao-0"))]},{"policyId":"x","results":[\#(result("kao-0"))]}]}"#,
+        ]
+        for body in bodies {
             let client = try makeClient(transport: ScriptedTransport([.init(200, body: Data(body.utf8))]))
             let prepared = try client.prepareRewrap(manifest: makeManifest(), clientPrivateKey: clientKey)
             do {
                 _ = try await client.submitRewrap(prepared)
-                XCTFail("expected emptyResponse for \(body)")
-            } catch KASRewrapError.emptyResponse {}
+                XCTFail("expected invalidResponse for \(body)")
+            } catch KASRewrapError.invalidResponse {}
         }
     }
 
@@ -454,7 +475,7 @@ final class KASRewrapPendingTests: XCTestCase {
         let client = try makeClient(transport: ScriptedTransport([
             .init(200, body: permitBody(for: encryption, plusFail: true)),
         ]))
-        let prepared = try client.prepareRewrap(manifest: encryption.container.manifest, clientPrivateKey: clientKey)
+        let prepared = try client.prepareRewrap(manifest: Self.withAlternative(encryption), clientPrivateKey: clientKey)
         guard case let .answered(answer) = try await client.submitRewrap(prepared) else {
             return XCTFail("expected answered")
         }
@@ -521,12 +542,20 @@ final class KASRewrapPendingTests: XCTestCase {
         }
         return try TDFKAS.rewrapResponseBody(
             sessionPublicKey: rewrapped.sessionPublicKey,
-            responses: [.init(policyId: "policy", results: results)],
+            responses: [.init(requestID: "policy", results: results)],
         )
     }
 
     static func bytes(_ key: SymmetricKey) -> Data {
         key.withUnsafeBytes { Data($0) }
+    }
+
+    /// `encryption`'s manifest with its key access object listed twice, so a
+    /// request sends `kao-0` and `kao-1`.
+    static func withAlternative(_ encryption: TDFEncryptionResult) -> TDFManifest {
+        var manifest = encryption.container.manifest
+        manifest.encryptionInformation.keyAccess.append(manifest.encryptionInformation.keyAccess[0])
+        return manifest
     }
 
     /// A TDF with one `ec-wrapped` key access object for the owner KAS.
@@ -542,7 +571,7 @@ final class KASRewrapPendingTests: XCTestCase {
             keyType: .ecP256,
         )
         let policy = try TDFPolicy(json: Data(
-            #"{"uuid":"a1","body":{"dataAttributes":[],"dissem":[],"arkavo.owner-held":{"v":1}}}"#.utf8,
+            #"{"uuid":"f32b719d-1d34-4e69-96f3-67dbf283a4ee","body":{"dataAttributes":[],"dissem":[],"arkavo.owner-held":{"v":1}}}"#.utf8,
         ))
         return try TDFEncryptor().encrypt(plaintext: plaintext, configuration: TDFEncryptionConfiguration(kas: kas, policy: policy))
     }

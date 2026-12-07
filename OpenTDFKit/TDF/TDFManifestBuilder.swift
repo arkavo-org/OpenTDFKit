@@ -4,7 +4,11 @@ import Foundation
 public struct TDFManifestBuilder {
     public init() {}
 
-    /// Build a standard TDF manifest with common defaults
+    /// Build a standard TDF manifest with common defaults.
+    /// - Parameter policy: Base64 of the policy JSON, held to the same rules as
+    ///   `TDFPolicy(json:)`, including a lowercase hyphenated UUID `uuid`.
+    /// - Throws: `TDFPolicyError` for a policy `TDFPolicy(json:)` refuses
+    ///   (`.invalidJSON` when `policy` is not base64).
     public func buildStandardManifest(
         wrappedKey: String,
         kasURL: URL,
@@ -14,7 +18,8 @@ public struct TDFManifestBuilder {
         policyBinding: TDFPolicyBinding,
         integrityInformation: TDFIntegrityInformation? = nil,
         algorithm: String = "AES-256-GCM",
-    ) -> TDFManifest {
+    ) throws -> TDFManifest {
+        try Self.validatePolicy(policy)
         let keyAccessObject = TDFKeyAccessObject(
             type: .wrapped,
             url: kasURL.absoluteString,
@@ -58,7 +63,11 @@ public struct TDFManifestBuilder {
         )
     }
 
-    /// Build a manifest with multiple KAS objects (split key scenario)
+    /// Build a manifest with multiple KAS objects (split key scenario).
+    /// - Parameter policy: Base64 of the policy JSON, held to the same rules as
+    ///   `TDFPolicy(json:)`, including a lowercase hyphenated UUID `uuid`.
+    /// - Throws: `TDFPolicyError` for a policy `TDFPolicy(json:)` refuses
+    ///   (`.invalidJSON` when `policy` is not base64).
     public func buildMultiKASManifest(
         keyAccessObjects: [TDFKeyAccessObject],
         policy: String,
@@ -66,7 +75,8 @@ public struct TDFManifestBuilder {
         mimeType: String = "application/octet-stream",
         integrityInformation: TDFIntegrityInformation? = nil,
         algorithm: String = "AES-256-GCM",
-    ) -> TDFManifest {
+    ) throws -> TDFManifest {
+        try Self.validatePolicy(policy)
         let method = TDFMethodDescriptor(
             algorithm: algorithm,
             iv: iv,
@@ -95,5 +105,13 @@ public struct TDFManifestBuilder {
             encryptionInformation: encryptionInformation,
             assertions: nil,
         )
+    }
+
+    /// The writer's rules for a policy given as base64 text.
+    private static func validatePolicy(_ policyBase64: String) throws {
+        guard let json = Data(base64Encoded: policyBase64) else {
+            throw TDFPolicyError.invalidJSON
+        }
+        _ = try TDFPolicy(json: json)
     }
 }
