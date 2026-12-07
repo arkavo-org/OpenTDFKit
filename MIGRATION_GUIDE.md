@@ -14,7 +14,7 @@ This guide covers breaking changes across all OpenTDFKit versions.
   - has a `uuid` that is not a string holding a lowercase hyphenated UUID. This gives `TDFPolicyError.invalidUUID`.
 
   An uppercase uuid is refused, not lowercased: the policy bytes are what the policy binding covers, so they are never rewritten. `TDFPolicy.policyID` gives the Policy ID. Every encryptor takes a `TDFPolicy`, so each one writes only such policies.
-- `TDFManifestBuilder.buildStandardManifest` and `buildMultiKASManifest` now throw, and hold their base64 `policy` to the same rules as `TDFPolicy(json:)`.
+- `TDFManifestBuilder.buildStandardManifest` and `buildMultiKASManifest` now throw, and hold their base64 `policy` to the same rules as `TDFPolicy(json:)`. The builders are for writing a new TDF. Do not use them on a read path: a TDF another writer made may not meet these rules. To change a manifest you have read, copy it and set its fields; `TDFManifest` and `TDFEncryptionInformation` apply no policy rules.
 - **Validating on request.** `TDFPolicyID` is the Policy ID:
   - `rawValue` is lowercase;
   - `init?(_:)` reads either case;
