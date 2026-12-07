@@ -1,6 +1,10 @@
 import Foundation
 
-/// Builder pattern for creating TDFManifest with less boilerplate
+/// Builder for the manifest of a new TDF, with less boilerplate.
+///
+/// For writing only: it holds the policy to the writer rules of
+/// `TDFPolicy(json:)`, which a TDF made by another writer may not meet. To
+/// change a manifest you have read, copy it and set its fields instead.
 public struct TDFManifestBuilder {
     public init() {}
 
